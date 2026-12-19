@@ -1,14 +1,18 @@
 import Link from "next/link";
 import { sql } from "drizzle-orm";
-import { KpiCard, BarList } from "@/components/charts/kpi";
+import { PackageOpen, TriangleAlert } from "lucide-react";
+import { BarList, HeroKpi, KpiCard, TileStat } from "@/components/charts/kpi";
 import { TrendChart } from "@/components/charts/charts";
 import { PeriodFilter } from "@/components/forms/filters";
 import { ExportLinks } from "@/components/export-links";
 import { Card, CardBody, CardHeader, Notice, PageHeader, Stat, Table, LinkButton, Badge } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
+import { cn } from "@/lib/cn";
 import { can } from "@/lib/auth/rbac";
 import { formatPeriod, localDate, parsePeriod, presetPeriod, previousPeriod } from "@/lib/dates";
 import { formatMYR, formatNumber, formatPct } from "@/lib/money";
+
+const formatCompact = (n: number) => new Intl.NumberFormat("en-MY", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 import { readParams, type SearchParams } from "@/lib/page";
 import { db, schema } from "@/lib/db";
 import { getCredentials } from "@/lib/integrations/credentials";
@@ -95,37 +99,70 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         </div>
       )}
 
-      {sales && windows && (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[
-            ["Today", windows[0]],
-            ["Last 7 days", windows[1]],
-            ["Month to date", windows[2]],
-            ["Year to date", windows[3]],
-          ].map(([label, w]) => {
-            const x = w as NonNullable<typeof s>;
-            return (
-              <div key={label as string} className="rounded-[var(--radius-lg)] border border-line bg-paper px-4 py-3">
-                <div className="eyebrow">{label as string}</div>
-                <div className="num mt-1 text-[17px] font-light">{formatMYR(x.netSales)}</div>
-                <div className="text-[11.5px] text-mist">
-                  {formatNumber(x.orders)} orders · net sales
-                </div>
-              </div>
-            );
-          })}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {s && sp && (
+          <HeroKpi
+            className="lg:col-span-5"
+            label="Net sales"
+            value={formatMYR(s.netSales)}
+            current={s.netSales}
+            previous={sp.netSales}
+            compareLabel={compareLabel}
+            trend={trend.map((t) => t.value)}
+            href={`/sales?${qs}&period=custom`}
+            stats={[
+              { label: "Orders", value: formatNumber(s.orders), current: s.orders, previous: sp.orders },
+              { label: "Avg. order", value: formatMYR(s.aov), current: s.aov, previous: sp.aov },
+              fin
+                ? { label: "Gross profit", value: formatMYR(s.grossProfit), current: s.grossProfit, previous: sp.grossProfit }
+                : { label: "Units sold", value: formatNumber(s.units), current: s.units, previous: sp.units },
+            ]}
+          />
+        )}
+        {windows && (
+          <Card className="lg:col-span-4">
+            <CardHeader title="Sales at a glance" description="Net sales to date, excluding tax" />
+            <CardBody className="grid grid-cols-2 gap-3">
+              {[
+                ["Today", windows[0]],
+                ["Last 7 days", windows[1]],
+                ["Month to date", windows[2]],
+                ["Year to date", windows[3]],
+              ].map(([label, w]) => {
+                const x = w as NonNullable<typeof s>;
+                return (
+                  <div key={label as string} className="rounded-[18px] bg-white px-4 py-3.5">
+                    <div className="text-[12px] font-medium text-mist">{label as string}</div>
+                    <div className="num mt-1.5 truncate text-[17px] font-bold tracking-tight">{formatMYR(x.netSales)}</div>
+                    <div className="mt-0.5 text-[11.5px] text-mist">{formatNumber(x.orders)} order{x.orders === 1 ? "" : "s"}</div>
+                  </div>
+                );
+              })}
+            </CardBody>
+          </Card>
+        )}
+        <div className={cn("grid gap-4", sales ? "lg:col-span-3" : "sm:grid-cols-2 lg:col-span-12")}>
+          <TileStat
+            value={formatCompact(pendingFulfil.n)}
+            icon={PackageOpen}
+            label="Awaiting fulfilment"
+            sub="Open orders not yet fully shipped"
+            href="/orders?fulfillment=unfulfilled"
+          />
+          <TileStat
+            value={lowCount >= 500 ? "500+" : formatCompact(lowCount)}
+            icon={TriangleAlert}
+            label="Low stock"
+            sub="Variants at or below reorder point"
+            href="/inventory?view=low"
+          />
         </div>
-      )}
+      </div>
 
-      {s && sp && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <KpiCard label="Net sales" value={formatMYR(s.netSales)} current={s.netSales} previous={sp.netSales} compareLabel={compareLabel} href={`/sales?${qs}&period=custom`} trend={trend.map((t) => t.value)} />
-          <KpiCard label="Orders" value={formatNumber(s.orders)} current={s.orders} previous={sp.orders} compareLabel={compareLabel} href={`/orders?${qs}&period=custom`} />
-          <KpiCard label="Average order value" value={formatMYR(s.aov)} current={s.aov} previous={sp.aov} compareLabel={compareLabel} hint="(gross − discounts) ÷ orders" />
-          {fin ? (
+      {(s && sp) || inv ? (
+        <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-3">
+          {s && sp && fin && (
             <KpiCard label="Gross profit" value={formatMYR(s.grossProfit)} current={s.grossProfit} previous={sp.grossProfit} compareLabel={compareLabel} hint={`Margin ${formatPct(s.grossMargin)}`} />
-          ) : (
-            <KpiCard label="Units sold" value={formatNumber(s.units)} current={s.units} previous={sp.units} compareLabel={compareLabel} />
           )}
           {fin && pl && plPrev && (
             <>
@@ -134,9 +171,17 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
             </>
           )}
           {spend !== null && mktPrev && <KpiCard label="Marketing spend" value={formatMYR(spend)} current={spend} previous={mktPrev.ledgerSpend} upIsGood={false} compareLabel={compareLabel} href="/marketing" />}
-          <KpiCard label="New customers" value={formatNumber(s.newCustomers)} current={s.newCustomers} previous={sp.newCustomers} compareLabel={compareLabel} hint={`${formatNumber(s.returningCustomers)} returning`} />
+          {s && sp && <KpiCard label="New customers" value={formatNumber(s.newCustomers)} current={s.newCustomers} previous={sp.newCustomers} compareLabel={compareLabel} hint={`${formatNumber(s.returningCustomers)} returning`} />}
+          {inv && (
+            <KpiCard
+              label="Inventory value at cost"
+              value={formatMYR(inv.value)}
+              hint={`${formatNumber(inv.onHand)} units on hand${inv.unitsWithoutCost ? ` · ${formatNumber(inv.unitsWithoutCost)} without cost excluded` : ""}`}
+              href="/inventory"
+            />
+          )}
         </div>
-      )}
+      ) : null}
 
       {s && (s.linesMissingCost > 0 || (coverage && coverage.unpostedOrders > 0) || s.gatewayFeesEstimated > 0) && (
         <div className="mt-4">
@@ -182,15 +227,6 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
             </CardBody>
           </Card>
         )}
-
-        <Card>
-          <CardHeader title="Operations" description="Right now" />
-          <CardBody className="space-y-4">
-            <Stat label="Orders awaiting fulfilment" value={formatNumber(pendingFulfil.n)} sub={<Link href="/orders?fulfillment=unfulfilled" className="underline">View orders</Link>} />
-            <Stat label="Variants at or below reorder point" value={lowCount >= 500 ? "500+" : formatNumber(lowCount)} sub={<Link href="/inventory?view=low" className="underline">View low stock</Link>} />
-            {inv && <Stat label="Inventory value at cost" value={formatMYR(inv.value)} sub={`${formatNumber(inv.onHand)} units${inv.unitsWithoutCost ? ` · ${formatNumber(inv.unitsWithoutCost)} without cost excluded` : ""}`} />}
-          </CardBody>
-        </Card>
 
         {sellers && (
           <>

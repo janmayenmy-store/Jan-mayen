@@ -32,7 +32,7 @@ export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles:
   return (
     <div className="space-y-5">
       {message && (
-        <div role="status" className={`rounded-[var(--radius-md)] border px-3 py-2 text-[12.5px] ${message.ok ? "border-positive/30 bg-positive-bg text-positive" : "border-negative/30 bg-negative-bg text-negative"}`}>
+        <div role="status" className={`rounded-[18px] px-4 py-2.5 text-[12.5px] ${message.ok ? "bg-positive-bg text-positive" : "bg-negative-bg text-negative"}`}>
           {message.text}
           {message.secret && (
             <div className="mt-1 text-ink">
@@ -68,7 +68,7 @@ export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles:
         </Button>
       </form>
 
-      <div className="overflow-x-auto rounded-[var(--radius-lg)] border border-line">
+      <div className="overflow-x-auto rounded-[var(--radius-xl)] bg-paper py-2">
         <Table>
           <thead>
             <tr>

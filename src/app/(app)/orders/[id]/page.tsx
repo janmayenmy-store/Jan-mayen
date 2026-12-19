@@ -30,7 +30,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     fin ? orderProfit(id) : null,
     can(user.role, "accounting.view") && o.shopifyId
       ? db()
-          .select({ id: schema.journalEntries.id, entryNo: schema.journalEntries.entryNo, entryDate: schema.journalEntries.entryDate, description: schema.journalEntries.description, status: schema.journalEntries.status, amount: sql<string>`(SELECT SUM(debit) FROM journal_lines jl WHERE jl.journal_entry_id = ${schema.journalEntries.id})` })
+          .select({ id: schema.journalEntries.id, entryNo: schema.journalEntries.entryNo, entryDate: schema.journalEntries.entryDate, description: schema.journalEntries.description, status: schema.journalEntries.status, amount: sql<string>`(SELECT SUM(jl.debit) FROM journal_lines jl WHERE jl.journal_entry_id = "journal_entries"."id")` })
           .from(schema.journalEntries)
           .where(and(eq(schema.journalEntries.sourceType, "shopify_order"), eq(schema.journalEntries.sourceId, o.shopifyId)))
           .orderBy(asc(schema.journalEntries.entryDate))

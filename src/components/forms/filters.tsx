@@ -1,6 +1,6 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { CalendarDays, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Input, Select } from "@/components/ui";
@@ -36,18 +36,21 @@ export function PeriodFilter({ basePath, params, preset, start, end }: { basePat
   const [to, setTo] = useState(end);
   return (
     <div className="no-print flex flex-wrap items-center gap-2">
-      <Select
-        aria-label="Period"
-        className="!w-auto"
-        value={preset}
-        onChange={(e) => navigate(router, basePath, params, { period: e.target.value, from: e.target.value === "custom" ? from : null, to: e.target.value === "custom" ? to : null })}
-      >
-        {PRESETS.map(([v, l]) => (
-          <option key={v} value={v}>
-            {l}
-          </option>
-        ))}
-      </Select>
+      <div className="relative">
+        <CalendarDays size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink" aria-hidden />
+        <Select
+          aria-label="Period"
+          className="!w-auto pl-10 font-semibold"
+          value={preset}
+          onChange={(e) => navigate(router, basePath, params, { period: e.target.value, from: e.target.value === "custom" ? from : null, to: e.target.value === "custom" ? to : null })}
+        >
+          {PRESETS.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </Select>
+      </div>
       {preset === "custom" && (
         <>
           <Input type="date" aria-label="From" className="!w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -73,8 +76,8 @@ export function SearchBox({ basePath, params, placeholder = "Search…", name = 
         navigate(router, basePath, params, { [name]: value.trim() || null });
       }}
     >
-      <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mist" />
-      <Input className="w-64 pl-8" value={value} placeholder={placeholder} onChange={(e) => setValue(e.target.value)} aria-label={placeholder} />
+      <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink" aria-hidden />
+      <Input className="w-64 pl-10" value={value} placeholder={placeholder} onChange={(e) => setValue(e.target.value)} aria-label={placeholder} />
     </form>
   );
 }

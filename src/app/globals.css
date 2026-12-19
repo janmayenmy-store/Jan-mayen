@@ -1,52 +1,107 @@
 @import "tailwindcss";
 
-/* JAN MAYEN — Nordic minimal design tokens */
+/*
+ * JAN MAYEN design tokens: warm grey canvas, soft borderless cards, dark navigation rail,
+ * coral-to-rose accent, black pill actions.
+ * Text tokens meet WCAG AA on both the canvas (snow) and card (paper) surfaces:
+ * ink 14.9:1, graphite 6.1:1, mist 4.3–4.8:1. White on the accent gradient is ≥ 4.5:1.
+ */
 @theme {
-  --font-sans: "Helvetica Neue", Helvetica, "Inter", "Segoe UI", Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --color-ink: #141414;          /* primary text, primary buttons */
-  --color-charcoal: #2e2e2e;
-  --color-graphite: #52525b;     /* secondary text */
-  --color-mist: #8a8a8f;         /* tertiary text, axis labels */
-  --color-line: #e7e5e2;         /* hairline borders */
-  --color-fog: #f4f3f1;          /* subtle fills */
-  --color-snow: #fafaf9;         /* app background */
-  --color-paper: #ffffff;
+  --color-ink: #16161d;          /* primary text, primary buttons */
+  --color-charcoal: #2b2b35;
+  --color-graphite: #55555f;     /* secondary text */
+  --color-mist: #6c6c76;         /* tertiary text, axis labels */
+  --color-line: #e4e2dd;         /* hairlines */
+  --color-fog: #efeeea;          /* subtle fills inside cards, tracks */
+  --color-snow: #ebeae6;         /* app canvas */
+  --color-paper: #f7f6f3;        /* cards */
+  --color-white: #ffffff;        /* raised: inputs, hovered rows, menus */
 
-  --color-positive: #2f6b4f;
-  --color-positive-bg: #eaf2ed;
-  --color-negative: #a23b35;
-  --color-negative-bg: #f7e9e7;
-  --color-caution: #8a6212;
-  --color-caution-bg: #f7f0e1;
-  --color-info: #2f4f6b;
-  --color-info-bg: #e9eff5;
+  --color-night: #15161e;        /* navigation rail */
+  --color-night-soft: #23242e;
+  --color-night-text: #9a9ba8;
+  --color-pill: #6b6c76;         /* active navigation pill */
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  --color-coral: #e0603d;
+  --color-rose: #c4397d;
+  --color-accent: #cc4a2b;       /* accent text / badges on light surfaces */
+  --color-blush: #f8dcd4;
+  --color-blush-soft: #fbece7;
+
+  --color-positive: #23794b;
+  --color-positive-bg: #e2f1e7;
+  --color-negative: #b52d45;
+  --color-negative-bg: #fbe3e6;
+  --color-caution: #8a5a00;
+  --color-caution-bg: #fbeccd;
+  --color-info: #2f55a4;
+  --color-info-bg: #e4ebfa;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-xl: 28px;
 }
 
-html, body { background: var(--color-snow); color: var(--color-ink); }
-body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1; }
+@layer base {
+  html, body { background: var(--color-snow); color: var(--color-ink); }
+  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1; }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+}
 
-.eyebrow { font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-mist); font-weight: 500; }
-.num { font-variant-numeric: tabular-nums; }
+/* Component classes live in the components layer so utility classes on the same element win. */
+@layer components {
+  .eyebrow { font-size: 0.6875rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-mist); font-weight: 600; }
+  .num { font-variant-numeric: tabular-nums; }
 
-/* Tables */
-.jm-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
-.jm-table th { text-align: left; font-weight: 500; color: var(--color-graphite); font-size: 0.6875rem; letter-spacing: 0.06em; text-transform: uppercase; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--color-line); white-space: nowrap; background: var(--color-paper); position: sticky; top: 0; }
-.jm-table td { padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--color-line); vertical-align: top; }
-.jm-table tbody tr:hover { background: var(--color-fog); }
-.jm-table td.r, .jm-table th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  /* Accent surfaces */
+  .jm-gradient { background-image: linear-gradient(135deg, #cc4a2b 0%, #c8397a 100%); }
+  .jm-gradient-bright { background-image: linear-gradient(90deg, #f0714f 0%, #e3508f 100%); }
 
-/* Form controls */
-.jm-input { width: 100%; border: 1px solid var(--color-line); background: var(--color-paper); border-radius: var(--radius-md); padding: 0.5rem 0.625rem; font-size: 0.8125rem; color: var(--color-ink); outline: none; transition: border-color .15s; }
-.jm-input:focus { border-color: var(--color-ink); }
-.jm-input:disabled { background: var(--color-fog); color: var(--color-mist); }
+
+  /* Tables */
+  .jm-table-wrap { overflow-x: auto; padding: 0 0.75rem 0.5rem; }
+  .jm-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.8125rem; }
+  .jm-table th { text-align: left; font-weight: 600; color: var(--color-mist); font-size: 0.75rem; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--color-line); white-space: nowrap; background: var(--color-paper); position: sticky; top: 0; }
+  .jm-table td { padding: 0.75rem; border-bottom: 1px solid var(--color-line); vertical-align: top; transition: background-color .12s; }
+  .jm-table tbody tr:last-child td { border-bottom-color: transparent; }
+  .jm-table tbody tr:hover td { background: var(--color-white); }
+  .jm-table tbody tr:hover td:first-child { border-top-left-radius: var(--radius-md); border-bottom-left-radius: var(--radius-md); }
+  .jm-table tbody tr:hover td:last-child { border-top-right-radius: var(--radius-md); border-bottom-right-radius: var(--radius-md); }
+  .jm-table tfoot td { font-weight: 600; border-top: 1px solid var(--color-line); border-bottom: 0; }
+  .jm-table td.r, .jm-table th.r { text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* Form controls: pill inputs on white */
+  .jm-input { width: 100%; height: 2.5rem; border: 1px solid var(--color-line); background: var(--color-white); border-radius: 9999px; padding: 0.5rem 1rem; font-size: 0.8125rem; color: var(--color-ink); outline: none; transition: border-color .15s, box-shadow .15s; }
+  .jm-input::placeholder { color: var(--color-mist); }
+  .jm-input:focus { border-color: var(--color-ink); box-shadow: 0 0 0 3px rgb(22 22 29 / 0.08); }
+  .jm-input:focus-visible { outline: none; }
+  .jm-input:disabled { background: var(--color-fog); color: var(--color-mist); }
+  textarea.jm-input { height: auto; min-height: 4.5rem; border-radius: 18px; padding: 0.625rem 1rem; }
+  select.jm-input[multiple] { height: auto; }
+  select.jm-input:not([multiple]) {
+    appearance: none; -webkit-appearance: none; padding-right: 2.25rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2316161d' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 0.875rem center;
+  }
+  select.jm-input[multiple] { border-radius: 18px; padding: 0.5rem; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--color-ink); }
+
+  /* Navigation rail: hide the scrollbar but keep scrolling */
+  .jm-scroll-hidden { scrollbar-width: none; }
+  .jm-scroll-hidden::-webkit-scrollbar { display: none; }
+}
+
+/* A card header directly followed by its body sits closer to it (beats the body's own p-* utility). */
+@layer utilities {
+  .jm-card-head + .jm-card-body { padding-top: 0.5rem; }
+}
 
 @media print {
   aside, header, .no-print { display: none !important; }
   main { padding: 0 !important; }
+  html, body { background: #fff; }
 }

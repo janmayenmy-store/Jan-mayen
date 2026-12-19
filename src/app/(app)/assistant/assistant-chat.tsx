@@ -53,7 +53,7 @@ function Sources({ calls }: { calls: ToolCall[] }) {
               .map(([k, v]) => `${k}: ${String(v)}`)
               .join(", ");
             return (
-              <li key={i} className="rounded-[var(--radius-sm)] bg-fog px-2 py-1.5">
+              <li key={i} className="rounded-[12px] bg-fog px-3 py-2">
                 <span className={cn("font-medium", c.ok ? "text-ink" : "text-negative")}>{TOOL_NAMES[c.name] ?? c.name}</span>
                 {c.period && <span> · {c.period.start === c.period.end ? c.period.start : `${c.period.start} to ${c.period.end}`}</span>}
                 {args && <span> · {args}</span>}
@@ -179,17 +179,17 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
         <Button variant="secondary" className="mb-3 w-full" onClick={startNew}>
           <MessageSquarePlus size={14} aria-hidden /> New conversation
         </Button>
-        <div className="eyebrow mb-2 px-1">History</div>
+        <div className="mb-2 px-1 text-[12.5px] font-semibold text-mist">History</div>
         {conversations.length === 0 ? (
           <p className="px-1 text-[12px] text-mist">No conversations yet.</p>
         ) : (
           <ul className="max-h-[50vh] space-y-0.5 overflow-y-auto lg:max-h-[calc(100vh-280px)]">
             {conversations.map((c) => (
-              <li key={c.id} className={cn("group flex items-center rounded-[var(--radius-md)]", activeId === c.id ? "bg-fog" : "hover:bg-fog")}>
-                <button type="button" onClick={() => open(c.id)} className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-[12.5px] text-ink" title={c.title}>
+              <li key={c.id} className={cn("group flex items-center rounded-full", activeId === c.id ? "bg-white" : "hover:bg-paper")}>
+                <button type="button" onClick={() => open(c.id)} className="min-w-0 flex-1 truncate px-3.5 py-2 text-left text-[12.5px] font-medium text-ink" title={c.title}>
                   {c.title}
                 </button>
-                <button type="button" onClick={() => remove(c.id)} className="p-1.5 text-mist opacity-0 hover:text-negative group-hover:opacity-100 focus:opacity-100" aria-label={`Delete conversation ${c.title}`}>
+                <button type="button" onClick={() => remove(c.id)} className="mr-1.5 rounded-full p-1.5 text-mist opacity-0 hover:text-negative group-hover:opacity-100 focus:opacity-100" aria-label={`Delete conversation ${c.title}`}>
                   <Trash2 size={13} aria-hidden />
                 </button>
               </li>
@@ -198,7 +198,7 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
         )}
       </aside>
 
-      <section className="order-1 flex min-h-[60vh] flex-col rounded-[var(--radius-lg)] border border-line bg-paper lg:order-2">
+      <section className="order-1 flex min-h-[60vh] flex-col overflow-hidden rounded-[var(--radius-xl)] bg-paper lg:order-2">
         <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6" aria-live="polite">
           {loadError && <p className="text-[13px] text-negative">{loadError}</p>}
           {messages.length === 0 && !loadError && (
@@ -206,7 +206,7 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
               <p className="text-[13px] text-graphite">Ask about your business. For example:</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 {SUGGESTIONS.map((s) => (
-                  <button key={s} type="button" disabled={!ready} onClick={() => send(s)} className="rounded-full border border-line px-3 py-1.5 text-[12px] text-graphite hover:border-ink hover:text-ink disabled:opacity-50">
+                  <button key={s} type="button" disabled={!ready} onClick={() => send(s)} className="rounded-full bg-white px-3.5 py-2 text-[12.5px] font-medium text-graphite transition-colors hover:bg-ink hover:text-white disabled:opacity-50">
                     {s}
                   </button>
                 ))}
@@ -216,10 +216,10 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
           {messages.map((m) =>
             m.role === "user" ? (
               <div key={m.id} className="flex justify-end">
-                <div className="max-w-[85%] whitespace-pre-wrap rounded-[var(--radius-lg)] bg-ink px-3.5 py-2.5 text-[13.5px] text-paper">{m.text}</div>
+                <div className="max-w-[85%] whitespace-pre-wrap rounded-[22px] rounded-br-[8px] bg-ink px-4 py-3 text-[13.5px] text-white">{m.text}</div>
               </div>
             ) : (
-              <div key={m.id} className="max-w-full">
+              <div key={m.id} className="max-w-full rounded-[22px] rounded-tl-[8px] bg-white px-5 py-4">
                 {m.error ? (
                   <p className="text-[13px] text-negative">{m.text}</p>
                 ) : m.text ? (
@@ -227,7 +227,7 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
                 ) : null}
                 {m.pending && (
                   <div className="mt-2 inline-flex items-center gap-2 text-[12px] text-mist">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-mist" aria-hidden />
+                    <span className="jm-gradient h-2 w-2 animate-pulse rounded-full" aria-hidden />
                     {m.status ?? "Working"}…
                   </div>
                 )}
@@ -238,7 +238,7 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
           <div ref={endRef} />
         </div>
         <form
-          className="border-t border-line p-3"
+          className="p-3 sm:p-4"
           onSubmit={(e) => {
             e.preventDefault();
             send(input);
@@ -266,11 +266,11 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
               className="jm-input max-h-40 min-h-[40px] flex-1 resize-y"
             />
             {busy ? (
-              <Button type="button" variant="secondary" onClick={() => abortRef.current?.abort()} aria-label="Stop">
+              <Button type="button" variant="secondary" className="w-10 px-0" onClick={() => abortRef.current?.abort()} aria-label="Stop">
                 <Square size={14} aria-hidden />
               </Button>
             ) : (
-              <Button type="submit" variant="primary" disabled={!ready || !input.trim()} aria-label="Send">
+              <Button type="submit" variant="primary" className="w-10 px-0" disabled={!ready || !input.trim()} aria-label="Send">
                 <ArrowUp size={15} aria-hidden />
               </Button>
             )}

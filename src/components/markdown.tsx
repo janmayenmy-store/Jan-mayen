@@ -19,7 +19,7 @@ function inline(s: string, key = 0): ReactNode[] {
     const t = m[0];
     const k = `${key}-${i++}`;
     if (t.startsWith("`")) out.push(<code key={k} className="rounded bg-fog px-1 py-0.5 font-mono text-[12px]">{t.slice(1, -1)}</code>);
-    else if (t.startsWith("**") || t.startsWith("__")) out.push(<strong key={k} className="font-medium">{inline(t.slice(2, -2), i)}</strong>);
+    else if (t.startsWith("**") || t.startsWith("__")) out.push(<strong key={k} className="font-semibold">{inline(t.slice(2, -2), i)}</strong>);
     else out.push(<em key={k}>{inline(t.slice(1, -1), i)}</em>);
     last = m.index + t.length;
   }
@@ -53,7 +53,7 @@ function blocks(text: string): ReactNode[] {
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
     if (h) {
       const size = h[1].length <= 2 ? "text-[15px]" : "text-[14px]";
-      out.push(<h3 key={k++} className={`${size} pt-1 font-medium tracking-tight`}>{inline(h[2])}</h3>);
+      out.push(<h3 key={k++} className={`${size} pt-1 font-bold tracking-tight`}>{inline(h[2])}</h3>);
       i++;
       continue;
     }
@@ -65,7 +65,7 @@ function blocks(text: string): ReactNode[] {
       while (i < lines.length && isTableRow(lines[i])) rows.push(cells(lines[i++]));
       const numeric = head.map((_, c) => align[c] === "r" || rows.every((r) => !r[c] || /^[-−+]?(RM\s?)?[\d,.]+%?$|^[-−]$/.test(r[c].replace(/\*\*/g, ""))));
       out.push(
-        <div key={k++} className="overflow-x-auto rounded-[var(--radius-md)] border border-line">
+        <div key={k++} className="overflow-x-auto rounded-[14px] bg-paper px-1.5">
           <table className="jm-table">
             <thead>
               <tr>{head.map((c, j) => <th key={j} className={numeric[j] ? "r" : ""}>{inline(c)}</th>)}</tr>

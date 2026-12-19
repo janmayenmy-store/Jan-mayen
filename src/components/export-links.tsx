@@ -5,16 +5,13 @@ export function ExportLinks({ href, formats = ["csv", "xlsx", "pdf"], label = "E
   const sep = href.includes("?") ? "&" : "?";
   const names = { csv: "CSV", xlsx: "Excel", pdf: "PDF" } as const;
   return (
-    <div className="no-print inline-flex items-center gap-1 text-[12px] text-graphite">
-      <Download size={13} aria-hidden />
-      <span className="sr-only sm:not-sr-only">{label}:</span>
-      {formats.map((f, i) => (
-        <span key={f} className="inline-flex items-center gap-1">
-          {i > 0 && <span className="text-line">|</span>}
-          <a href={`${href}${sep}format=${f}`} className="rounded px-1 py-0.5 hover:bg-fog hover:text-ink" download>
-            {names[f]}
-          </a>
-        </span>
+    <div className="no-print inline-flex h-10 items-center gap-0.5 rounded-full bg-ink pl-4 pr-1 text-[12.5px] font-semibold text-white" role="group" aria-label={`${label} downloads`}>
+      <Download size={15} aria-hidden className="mr-1" />
+      <span className="mr-1 hidden sm:inline">{label}</span>
+      {formats.map((f) => (
+        <a key={f} href={`${href}${sep}format=${f}`} className="rounded-full px-3 py-1.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white" download>
+          {names[f]}
+        </a>
       ))}
     </div>
   );

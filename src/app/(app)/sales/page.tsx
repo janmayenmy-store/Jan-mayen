@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { KpiCard } from "@/components/charts/kpi";
+import { HeroKpi, KpiCard } from "@/components/charts/kpi";
 import { MultiColumnChart, TrendChart } from "@/components/charts/charts";
 import { PeriodFilter } from "@/components/forms/filters";
 import { ExportLinks } from "@/components/export-links";
@@ -44,14 +44,28 @@ export default async function SalesPage({ searchParams }: { searchParams: Search
         description={`${formatPeriod(period)} · compared with ${formatPeriod(prev)} · MYR excluding tax`}
         actions={<PeriodFilter basePath="/sales" params={params} preset={period.preset} start={period.start} end={period.end} />}
       />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Net sales" value={formatMYR(s.netSales)} current={s.netSales} previous={sp.netSales} compareLabel={cmp} />
-        <KpiCard label="Orders" value={formatNumber(s.orders)} current={s.orders} previous={sp.orders} compareLabel={cmp} />
-        <KpiCard label="Units sold" value={formatNumber(s.units)} current={s.units} previous={sp.units} compareLabel={cmp} hint={`${formatNumber(s.unitsReturned)} returned`} />
-        <KpiCard label="Average order value" value={formatMYR(s.aov)} current={s.aov} previous={sp.aov} compareLabel={cmp} />
-        {fin && <KpiCard label="Gross profit" value={formatMYR(s.grossProfit)} current={s.grossProfit} previous={sp.grossProfit} compareLabel={cmp} hint={`Margin ${formatPct(s.grossMargin)}`} />}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <HeroKpi
+          className="col-span-2 lg:row-span-2"
+          label="Net sales"
+          value={formatMYR(s.netSales)}
+          current={s.netSales}
+          previous={sp.netSales}
+          compareLabel={cmp}
+          trend={trend.map((t) => t.value)}
+          stats={[
+            { label: "Orders", value: formatNumber(s.orders), current: s.orders, previous: sp.orders },
+            { label: "Units sold", value: formatNumber(s.units), current: s.units, previous: sp.units },
+            { label: "Avg. order", value: formatMYR(s.aov), current: s.aov, previous: sp.aov },
+          ]}
+        />
+        {fin ? (
+          <KpiCard label="Gross profit" value={formatMYR(s.grossProfit)} current={s.grossProfit} previous={sp.grossProfit} compareLabel={cmp} hint={`Margin ${formatPct(s.grossMargin)}`} />
+        ) : (
+          <KpiCard label="Units returned" value={formatNumber(s.unitsReturned)} current={s.unitsReturned} previous={sp.unitsReturned} upIsGood={false} compareLabel={cmp} />
+        )}
         <KpiCard label="Discounts" value={formatMYR(s.discounts)} current={s.discounts} previous={sp.discounts} upIsGood={false} compareLabel={cmp} hint={s.grossSales ? `${formatPct(s.discounts / s.grossSales)} of gross` : undefined} />
-        <KpiCard label="Returns" value={formatMYR(s.returns)} current={s.returns} previous={sp.returns} upIsGood={false} compareLabel={cmp} />
+        <KpiCard label="Returns" value={formatMYR(s.returns)} current={s.returns} previous={sp.returns} upIsGood={false} compareLabel={cmp} hint={`${formatNumber(s.unitsReturned)} unit${s.unitsReturned === 1 ? "" : "s"} returned`} />
         <KpiCard label="Customers" value={formatNumber(s.customers)} current={s.customers} previous={sp.customers} compareLabel={cmp} hint={`${formatNumber(s.newCustomers)} new · ${formatNumber(s.returningCustomers)} returning`} />
       </div>
 
@@ -103,9 +117,9 @@ export default async function SalesPage({ searchParams }: { searchParams: Search
           description={dim.id === "discount_code" ? "Orders using two codes appear under both, so rows can add up to more than the total." : "Returns are attributed to the line or order they refund, on the refund date."}
           actions={<ExportLinks href={`/api/sales/export?dim=${dim.id}&${qs}`} />}
         />
-        <div className="no-print flex flex-wrap gap-1.5 border-b border-line px-5 py-3">
+        <div className="no-print flex flex-wrap gap-2 px-6 pb-3 pt-1">
           {dims.map((d) => (
-            <Link key={d.id} href={hrefWith("/sales", params, { dim: d.id })} className={cn("rounded-full border px-2.5 py-1 text-[12px]", d.id === dim.id ? "border-ink bg-ink text-paper" : "border-line text-graphite hover:border-ink")}>
+            <Link key={d.id} href={hrefWith("/sales", params, { dim: d.id })} className={cn("rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors", d.id === dim.id ? "bg-ink text-white" : "bg-white text-graphite hover:text-ink")}>
               {d.label}
             </Link>
           ))}

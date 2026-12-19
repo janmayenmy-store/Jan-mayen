@@ -39,12 +39,12 @@ export function VariantPicker({ value, label, onPick, warehouseId }: { value: st
     <div className="relative">
       <Input value={q} onChange={(e) => search(e.target.value)} onFocus={() => results.length && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} placeholder="Search product, SKU, colour, size…" aria-invalid={!value && q.length > 0} />
       {open && results.length > 0 && (
-        <ul className="absolute z-30 mt-1 max-h-64 w-full min-w-[320px] overflow-auto rounded-[var(--radius-md)] border border-line bg-paper py-1 shadow-lg">
+        <ul className="absolute z-30 mt-2 max-h-64 w-full min-w-[320px] overflow-auto rounded-[18px] bg-white p-1.5 shadow-[0_20px_50px_-12px_rgb(22_22_29/0.25)]">
           {results.map((r) => (
             <li key={r.id}>
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[12.5px] hover:bg-fog"
+                className="flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left text-[12.5px] hover:bg-fog"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   onPick(r);
@@ -176,7 +176,7 @@ export function DocumentForm({
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-[var(--radius-md)] border border-line">
+      <div className="overflow-x-auto rounded-[var(--radius-lg)] bg-paper px-2 py-1">
         <table className="jm-table">
           <thead>
             <tr>

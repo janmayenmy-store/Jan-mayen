@@ -36,10 +36,10 @@ export function VariantPlanning({ row, suppliers }: { row: Row; suppliers: { id:
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <Input aria-label="Reorder point" title="Reorder point" type="number" min={0} className="h-8 w-16 py-0" placeholder="Default" value={v.reorderPoint} onChange={(e) => setV({ ...v, reorderPoint: e.target.value })} />
-      <Input aria-label="Reorder quantity" title="Reorder quantity" type="number" min={0} className="h-8 w-16 py-0" placeholder="Default" value={v.reorderQty} onChange={(e) => setV({ ...v, reorderQty: e.target.value })} />
-      <Input aria-label="Lead time (days)" title="Lead time (days)" type="number" min={0} className="h-8 w-16 py-0" placeholder="Default" value={v.leadTimeDays} onChange={(e) => setV({ ...v, leadTimeDays: e.target.value })} />
-      <Select aria-label="Preferred supplier" className="h-8 w-36 py-0" value={v.preferredSupplierId} onChange={(e) => setV({ ...v, preferredSupplierId: e.target.value })}>
+      <Input aria-label="Reorder point" title="Reorder point" type="number" min={0} className="h-8 w-[88px] px-3 py-0 text-[12px]" placeholder="Default" value={v.reorderPoint} onChange={(e) => setV({ ...v, reorderPoint: e.target.value })} />
+      <Input aria-label="Reorder quantity" title="Reorder quantity" type="number" min={0} className="h-8 w-[88px] px-3 py-0 text-[12px]" placeholder="Default" value={v.reorderQty} onChange={(e) => setV({ ...v, reorderQty: e.target.value })} />
+      <Input aria-label="Lead time (days)" title="Lead time (days)" type="number" min={0} className="h-8 w-[88px] px-3 py-0 text-[12px]" placeholder="Default" value={v.leadTimeDays} onChange={(e) => setV({ ...v, leadTimeDays: e.target.value })} />
+      <Select aria-label="Preferred supplier" className="h-8 w-40 py-0 pl-3 text-[12px]" value={v.preferredSupplierId} onChange={(e) => setV({ ...v, preferredSupplierId: e.target.value })}>
         <option value="">Product default</option>
         {suppliers.map((s) => (
           <option key={s.id} value={s.id}>
@@ -47,7 +47,7 @@ export function VariantPlanning({ row, suppliers }: { row: Row; suppliers: { id:
           </option>
         ))}
       </Select>
-      <Select aria-label="Status" className="h-8 w-32 py-0" value={v.status} onChange={(e) => setV({ ...v, status: e.target.value })}>
+      <Select aria-label="Status" className="h-8 w-32 py-0 pl-3 text-[12px]" value={v.status} onChange={(e) => setV({ ...v, status: e.target.value })}>
         <option value="active">Active</option>
         <option value="discontinued">Discontinued</option>
       </Select>
