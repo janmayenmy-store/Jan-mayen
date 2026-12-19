@@ -210,14 +210,14 @@ export async function ledgerCoverage(p: Period) {
   return { unpostedOrders: Number((r.rows[0] as { unposted: number }).unposted) };
 }
 
-/** Operating expenses and marketing spend by expense category for a period (from posted expenses). */
+/** Operating expenses and marketing spend by expense category for a period (posted expenses, total including non-recoverable tax, as posted to the ledger). */
 export async function expensesByCategory(p: Period) {
   const r = await db().execute(sql`
-    SELECT c.name AS category, c.is_marketing, a.code AS account, COUNT(*)::int AS count, SUM(e.amount) AS amount
+    SELECT c.name AS category, c.is_marketing, a.code AS account, COUNT(*)::int AS count, SUM(e.total) AS amount
     FROM expenses e JOIN expense_categories c ON c.id = e.category_id JOIN accounts a ON a.id = c.account_id
     WHERE e.status = 'posted' AND e.expense_date BETWEEN ${p.start} AND ${p.end}
     GROUP BY c.name, c.is_marketing, a.code
-    ORDER BY SUM(e.amount) DESC
+    ORDER BY SUM(e.total) DESC
   `);
   return (r.rows as { category: string; is_marketing: boolean; account: string; count: number; amount: string }[]).map((x) => ({
     category: x.category,

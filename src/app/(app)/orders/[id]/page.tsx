@@ -253,7 +253,17 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
 
         {entries.length > 0 && (
           <Card className="xl:col-span-3">
-            <CardHeader title="Ledger postings" description="Management ledger entries created from this order" />
+            <CardHeader
+              title="Ledger postings"
+              description="Management ledger entries created from this order"
+              actions={
+                can(user.role, "accounting.manage") && !o.isExcluded ? (
+                  <ActionButton url="/api/accounting/einvoices" body={{ type: "order", orderId: o.id }} size="sm">
+                    Prepare e-Invoice
+                  </ActionButton>
+                ) : undefined
+              }
+            />
             <CardBody className="p-0">
               <Table>
                 <thead>

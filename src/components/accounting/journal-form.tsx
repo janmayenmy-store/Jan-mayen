@@ -1,0 +1,140 @@
+"use client";
+
+import { Plus, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Button, Field, Input, Select } from "@/components/ui";
+import { api, fieldErrors } from "@/lib/client-api";
+import { cn } from "@/lib/cn";
+
+type Option = { value: string; label: string };
+type Line = { key: number; accountCode: string; debit: string; credit: string; description: string };
+
+let seq = 0;
+const blank = (): Line => ({ key: ++seq, accountCode: "", debit: "", credit: "", description: "" });
+const sen = (v: string) => Math.round((Number(v) || 0) * 100);
+const rm = (s: number) => `RM ${(s / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Manual journal with live debit/credit totals. The server re-checks balance, accounts and the period lock. */
+export function JournalForm({ accounts, today, lockDate }: { accounts: Option[]; today: string; lockDate: string | null }) {
+  const router = useRouter();
+  const [date, setDate] = useState(today);
+  const [description, setDescription] = useState("");
+  const [lines, setLines] = useState<Line[]>(() => [blank(), blank()]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const debit = lines.reduce((a, l) => a + sen(l.debit), 0);
+  const credit = lines.reduce((a, l) => a + sen(l.credit), 0);
+  const diff = debit - credit;
+  const set = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const locked = !!lockDate && date <= lockDate;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErrors({});
+    setError(null);
+    try {
+      const used = lines.filter((l) => l.accountCode || l.debit || l.credit);
+      const res = await api<{ id: string }>("/api/accounting/journal", {
+        body: {
+          date,
+          description,
+          lines: used.map((l) => ({ accountCode: l.accountCode, debit: l.debit ? Number(l.debit) : null, credit: l.credit ? Number(l.credit) : null, description: l.description || null })),
+        },
+      });
+      router.push(`/accounting/journal/${res.id}`);
+      router.refresh();
+    } catch (err) {
+      setErrors(fieldErrors(err));
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Date *" error={errors.date} hint={locked ? `The books are locked up to ${lockDate}; choose a later date.` : undefined}>
+          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required aria-invalid={locked} />
+        </Field>
+        <Field label="Description *" error={errors.description} className="sm:col-span-2">
+          <Input value={description} onChange={(e) => setDescription(e.target.value)} required placeholder="e.g. Partner capital introduced, depreciation for March" />
+        </Field>
+      </div>
+
+      <div className="overflow-x-auto rounded-[var(--radius-lg)] bg-paper px-2 py-1">
+        <table className="jm-table">
+          <thead>
+            <tr>
+              <th style={{ width: "38%" }}>Account</th>
+              <th className="text-right" style={{ width: "15%" }}>
+                Debit (RM)
+              </th>
+              <th className="text-right" style={{ width: "15%" }}>
+                Credit (RM)
+              </th>
+              <th>Memo</th>
+              <th className="w-10" aria-label="Remove" />
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((l, i) => (
+              <tr key={l.key}>
+                <td className="align-top">
+                  <Select value={l.accountCode} onChange={(e) => set(l.key, { accountCode: e.target.value })} aria-label={`Line ${i + 1} account`}>
+                    <option value="">Choose account…</option>
+                    {accounts.map((a) => (
+                      <option key={a.value} value={a.value}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </Select>
+                  {errors[`lines.${i}.accountCode`] && <span className="mt-1 block text-[11px] text-negative">{errors[`lines.${i}.accountCode`]}</span>}
+                </td>
+                <td className="align-top">
+                  <Input type="number" step="0.01" min="0" inputMode="decimal" className="px-3 text-right" value={l.debit} onChange={(e) => set(l.key, { debit: e.target.value, credit: e.target.value ? "" : l.credit })} aria-label={`Line ${i + 1} debit`} />
+                </td>
+                <td className="align-top">
+                  <Input type="number" step="0.01" min="0" inputMode="decimal" className="px-3 text-right" value={l.credit} onChange={(e) => set(l.key, { credit: e.target.value, debit: e.target.value ? "" : l.debit })} aria-label={`Line ${i + 1} credit`} />
+                </td>
+                <td className="align-top">
+                  <Input className="px-3" value={l.description} onChange={(e) => set(l.key, { description: e.target.value })} aria-label={`Line ${i + 1} memo`} />
+                </td>
+                <td className="align-top">
+                  <button type="button" className="mt-2 text-mist hover:text-negative" onClick={() => setLines((ls) => (ls.length > 2 ? ls.filter((x) => x.key !== l.key) : ls))} aria-label="Remove line">
+                    <Trash2 size={15} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+            <tr className="font-semibold">
+              <td>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setLines((ls) => [...ls, blank()])}>
+                  <Plus size={14} /> Add line
+                </Button>
+              </td>
+              <td className="num text-right">{rm(debit)}</td>
+              <td className="num text-right">{rm(credit)}</td>
+              <td colSpan={2} className={cn("text-[12.5px]", diff === 0 && debit > 0 ? "text-positive" : "text-caution")}>
+                {debit === 0 ? "Enter amounts" : diff === 0 ? "Balanced" : `Out by ${rm(Math.abs(diff))} (${diff > 0 ? "more debits" : "more credits"})`}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {error && (
+        <p role="alert" className="text-[12.5px] text-negative">
+          {error}
+        </p>
+      )}
+      <Button type="submit" variant="primary" disabled={busy || diff !== 0 || debit === 0 || locked}>
+        {busy ? "Posting…" : "Post journal"}
+      </Button>
+    </form>
+  );
+}

@@ -25,8 +25,10 @@ const decimal = new Intl.NumberFormat("en-MY", { maximumFractionDigits: 2 });
 export function formatValue(v: unknown, f: Format = "text"): string {
   if (v === null || v === undefined || v === "") return "—";
   switch (f) {
-    case "money":
-      return `RM ${money.format(Number(v))}`;
+    case "money": {
+      const n = Number(v);
+      return `RM ${money.format(Math.abs(n) < 0.005 ? 0 : n)}`;
+    }
     case "integer":
       return integer.format(Number(v));
     case "number":

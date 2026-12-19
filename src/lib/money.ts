@@ -52,7 +52,12 @@ const fmt = new Intl.NumberFormat("en-MY", { style: "currency", currency: "MYR",
 const fmtCompact = new Intl.NumberFormat("en-MY", { style: "currency", currency: "MYR", notation: "compact", maximumFractionDigits: 1 });
 const fmtNum = new Intl.NumberFormat("en-MY");
 
-export const formatMYR = (v: string | number | null | undefined) => fmt.format(toNumber(v));
+/** Amounts that round to zero print as RM 0.00, never "-RM 0.00". */
+const cents = (v: string | number | null | undefined) => {
+  const n = toNumber(v);
+  return Math.abs(n) < 0.005 ? 0 : n;
+};
+export const formatMYR = (v: string | number | null | undefined) => fmt.format(cents(v));
 export const formatMYRCompact = (v: string | number | null | undefined) => fmtCompact.format(toNumber(v));
 export const formatNumber = (v: number | string | null | undefined) => fmtNum.format(toNumber(v));
 export const formatPct = (v: number | null | undefined, digits = 1) =>
@@ -63,4 +68,4 @@ export const ratio = (num: number, den: number): number | null => (den === 0 ? n
 
 const fmt2 = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** MYR as "RM 1,234.50"; any other currency as "USD 1,234.50". */
-export const formatMoney = (v: string | number | null | undefined, currency = "MYR") => (currency === "MYR" ? formatMYR(v) : `${currency} ${fmt2.format(toNumber(v))}`);
+export const formatMoney = (v: string | number | null | undefined, currency = "MYR") => (currency === "MYR" ? formatMYR(v) : `${currency} ${fmt2.format(cents(v))}`);

@@ -263,7 +263,11 @@ export async function importBankStatement(userId: string, bankAccountId: string,
   const batch = `${localDate()}-${Date.now().toString(36)}`;
   // Identical rows in one statement (two equal transfers on one day) are kept apart by their occurrence number.
   const seen = new Map<string, number>();
-  const values = lines.map((l) => {
+  // created_at records the order within the statement (oldest first), so "latest balance" is right when several
+  // lines share a date. Many banks export newest-first; that is detected from the first and last dates.
+  const newestFirst = lines.length > 1 && lines[0].txnDate > lines[lines.length - 1].txnDate;
+  const t0 = Date.now();
+  const values = lines.map((l, i) => {
     const base = `${l.txnDate}|${l.amount.toFixed(2)}|${l.description}|${l.reference ?? ""}`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
@@ -276,6 +280,7 @@ export async function importBankStatement(userId: string, bankAccountId: string,
       balance: l.balance === null ? null : l.balance.toFixed(2),
       importBatch: batch,
       dedupeHash: createHash("sha256").update(`${base}|${n}`).digest("hex"),
+      createdAt: new Date(t0 + (newestFirst ? lines.length - 1 - i : i)),
     };
   });
   const inserted = await db().insert(schema.bankStatementLines).values(values).onConflictDoNothing().returning({ id: schema.bankStatementLines.id });
@@ -302,7 +307,7 @@ export async function reconciliationSuggestions(bankAccountId: string) {
   const bank = await bankGlAccount(bankAccountId);
   const rows = (
     await db().execute(sql`
-      SELECT s.id AS statement_id, jl.id AS journal_line_id, je.entry_no, je.entry_date, je.description, ABS(je.entry_date - s.txn_date) AS days_apart
+      SELECT s.id AS statement_id, jl.id AS journal_line_id, je.id AS journal_id, je.entry_no, je.entry_date, je.description, ABS(je.entry_date - s.txn_date) AS days_apart
       FROM bank_statement_lines s
       JOIN journal_lines jl ON jl.account_id = ${bank.accountId} AND (jl.debit - jl.credit) = s.amount
       JOIN journal_entries je ON je.id = jl.journal_entry_id AND je.status = 'posted' AND ${NOT_REVERSED}
@@ -311,7 +316,7 @@ export async function reconciliationSuggestions(bankAccountId: string) {
         AND NOT EXISTS (SELECT 1 FROM bank_statement_lines m WHERE m.matched_journal_line_id = jl.id)
       ORDER BY s.txn_date, days_apart
     `)
-  ).rows as { statement_id: string; journal_line_id: string; entry_no: string; entry_date: string; description: string; days_apart: number }[];
+  ).rows as { statement_id: string; journal_line_id: string; journal_id: string; entry_no: string; entry_date: string; description: string; days_apart: number }[];
   const byStatement = new Map<string, typeof rows>();
   for (const r of rows) byStatement.set(r.statement_id, [...(byStatement.get(r.statement_id) ?? []), r]);
   return byStatement;
@@ -412,7 +417,7 @@ export async function receivables() {
     await db().execute(sql`
       SELECT o.id, o.order_number, o.processed_at, o.financial_status, o.payment_gateways, o.current_total, o.amount_received,
              (o.current_total - o.amount_received) AS outstanding, CURRENT_DATE - (o.processed_at AT TIME ZONE 'Asia/Kuala_Lumpur')::date AS age_days,
-             NULLIF(TRIM(COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, '')), '') AS customer
+             NULLIF(TRIM(COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, '')), '') AS customer, o.customer_id
       FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
       WHERE NOT o.is_excluded AND o.cancelled_at IS NULL AND (o.current_total - o.amount_received) > 0.009
       ORDER BY o.processed_at
@@ -429,6 +434,7 @@ export async function receivables() {
     outstanding: Number(r.outstanding),
     ageDays: Number(r.age_days),
     customer: (r.customer as string | null) ?? "Guest / unknown",
+    customerId: (r.customer_id as string | null) ?? null,
   }));
 }
 
@@ -476,7 +482,7 @@ export async function sstSummary(p: Period) {
     taxedSales: Number(taxable.taxed_sales),
     note: acc.sstRegistered
       ? "Figures are tax charged by Shopify. Verify classification and rates with your tax adviser before filing SST-02."
-      : "The business is marked as not SST-registered in Settings → Accounting. Shopify charged no tax unless the lines above show otherwise.",
+      : "The business is marked as not SST-registered in Settings → Business rules. Shopify charged no tax unless the lines above show otherwise.",
   };
 }
 
@@ -605,3 +611,34 @@ export async function prepareOrderEinvoice(userId: string, orderId: string) {
   return doc;
 }
 
+
+/* ───────────────────────────── Catch-up posting ───────────────────────────── */
+
+/**
+ * Posts counted Shopify orders in a period that have no ledger entry yet (auto-posting was off, or a posting
+ * failed during sync). Each order posts in its own transaction, so one bad order does not block the rest.
+ */
+export async function postUnpostedOrders(userId: string, p: Period, limit = 2000) {
+  const { postShopifyOrder } = await import("./sales-posting");
+  const { from, to } = periodBounds(p);
+  const ids = (
+    await db().execute(sql`
+      SELECT o.id, o.order_number FROM orders o
+      WHERE o.processed_at >= ${from} AND o.processed_at < ${to} AND NOT o.is_excluded AND o.shopify_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_type = 'shopify_order' AND je.source_id = o.shopify_id AND je.status = 'posted')
+      ORDER BY o.processed_at LIMIT ${limit}
+    `)
+  ).rows as { id: string; order_number: string }[];
+  let posted = 0;
+  const failed: { order: string; error: string }[] = [];
+  for (const o of ids) {
+    try {
+      await db().transaction((tx) => postShopifyOrder(tx, o.id, { userId }));
+      posted++;
+    } catch (err) {
+      failed.push({ order: o.order_number, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  await audit({ userId, action: "accounting.orders.post", summary: `${p.start} to ${p.end}: ${posted} posted, ${failed.length} failed` });
+  return { posted, failed };
+}

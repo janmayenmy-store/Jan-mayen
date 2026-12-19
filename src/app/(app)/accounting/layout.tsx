@@ -1,0 +1,28 @@
+import { NavTabs } from "@/components/nav-tabs";
+import { PageHeader } from "@/components/ui";
+import { requireUser } from "@/lib/auth/session";
+
+const TABS = [
+  { href: "/accounting", label: "Overview", exact: true },
+  { href: "/accounting/statements", label: "Statements" },
+  { href: "/accounting/journal", label: "Journal" },
+  { href: "/accounting/expenses", label: "Expenses" },
+  { href: "/accounting/bank", label: "Bank" },
+  { href: "/accounting/receivables", label: "Receivables" },
+  { href: "/accounting/tax", label: "SST & e-Invoice" },
+  { href: "/accounting/accounts", label: "Chart of accounts" },
+];
+
+export default async function AccountingLayout({ children }: { children: React.ReactNode }) {
+  await requireUser("accounting.view");
+  return (
+    <>
+      <PageHeader
+        title="Accounting"
+        description="Management ledger in MYR, posted automatically from Shopify, purchasing, inventory, payroll and expenses. Your accountant's books remain the official record."
+      />
+      <NavTabs tabs={TABS} />
+      {children}
+    </>
+  );
+}

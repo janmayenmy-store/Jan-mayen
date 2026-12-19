@@ -30,6 +30,8 @@ import {
   reconciliationSummary,
   voidExpense,
 } from "@/lib/services/accounting";
+import { createAccount, createBankAccount, updateAccount } from "@/lib/services/accounting-setup";
+import { statementDoc } from "@/lib/services/statement-docs";
 import { createAdjustment, postAdjustment } from "@/lib/services/inventory-ops";
 import { profitAndLoss, trialBalance } from "@/lib/services/analytics/finance";
 import { resetDatabase } from "../helpers/db";
@@ -199,6 +201,49 @@ describe("Accounting operations", () => {
     await bookStatementLine(userId, charge.id, { description: "Bank charge", lines: [{ accountCode: "6800", amount: -1 }] });
     const sum = await reconciliationSummary(bankAccountId, "2026-12-31");
     expect(sum).toMatchObject({ ledgerBalance: 3199, statementBalance: 3199, unmatchedStatementLines: 0, unmatchedLedgerLines: 0 });
+  });
+
+  it("keeps a newest-first statement in date order for the latest balance", async () => {
+    const [b] = await db().insert(schema.bankAccounts).values({ name: "Card account", accountId: (await db().select().from(schema.accounts).where(eq(schema.accounts.code, "1000")))[0].id }).returning();
+    // Newest first, two lines on the last day: the latest balance is the first row of the file.
+    const csv = "Date,Description,Amount,Balance\n05/12/2026,REFUND,20.00,120.00\n05/12/2026,FEE,-5.00,100.00\n01/12/2026,OPENING,105.00,105.00\n";
+    await importBankStatement(userId, b.id, csv, { date: "Date", description: "Description", amount: "Amount", balance: "Balance", dateFormat: "DD/MM/YYYY" });
+    expect((await reconciliationSummary(b.id, "2026-12-31")).statementBalance).toBe(120);
+    await db().delete(schema.bankAccounts).where(eq(schema.bankAccounts.id, b.id));
+  });
+
+  it("maintains the chart of accounts without breaking automatic postings", async () => {
+    await expect(createAccount(userId, { code: "1720", name: "Studio hire", group: "expense:opex" })).rejects.toThrow();
+    await expect(createAccount(userId, { code: "6720", name: "Studio hire", group: "expense:bank" })).rejects.toThrow();
+    const acc = await createAccount(userId, { code: "6720", name: "Studio hire", group: "expense:opex" });
+    expect(acc).toMatchObject({ type: "expense", subtype: "opex", cashFlowCategory: "operating" });
+    const [sys] = await db().select().from(schema.accounts).where(eq(schema.accounts.code, "6000"));
+    await expect(updateAccount(userId, sys.id, { isActive: false })).rejects.toThrow(/System accounts/);
+    await expect(updateAccount(userId, sys.id, { subtype: "opex" })).rejects.toThrow(/System accounts/);
+    await updateAccount(userId, sys.id, { name: "Paid advertising" });
+    await createManualJournal(userId, { date: "2026-12-02", description: "Studio deposit", lines: [{ accountCode: "6720", debit: 50 }, { accountCode: "1010", credit: 50 }] });
+    await expect(updateAccount(userId, acc.id, { isActive: false })).rejects.toThrow(/balance/);
+    await createManualJournal(userId, { date: "2026-12-03", description: "Reclassify", lines: [{ accountCode: "6990", debit: 50 }, { accountCode: "6720", credit: 50 }] });
+    expect((await updateAccount(userId, acc.id, { isActive: false })).isActive).toBe(false);
+  });
+
+  it("adds bank accounts with their own ledger account and no full account numbers", async () => {
+    await expect(createBankAccount(userId, { name: "Savings", accountNoMasked: "514012345678", accountCode: "new" })).rejects.toThrow(/last 4 digits/);
+    await expect(createBankAccount(userId, { name: "Duplicate", accountCode: "1010" })).rejects.toThrow(/already uses/);
+    const b = await createBankAccount(userId, { name: "Savings", bankName: "Example Bank", accountNoMasked: "****5678", accountCode: "new" });
+    const [gl] = await db().select().from(schema.accounts).where(eq(schema.accounts.id, b.accountId));
+    expect(gl).toMatchObject({ code: "1011", subtype: "bank", cashFlowCategory: "cash" });
+  });
+
+  it("statements as documents match the analytics and balance", async () => {
+    const p = { start: "2026-12-01", end: "2026-12-31" };
+    const pl = await profitAndLoss(p);
+    const doc = await statementDoc("pl", p);
+    const net = doc.sheets[0].rows.find((r) => r.section === "Net profit");
+    expect(net?.amount).toBe(pl.netProfit);
+    const bs = await statementDoc("bs", { start: "2026-12-31", end: "2026-12-31" });
+    const rows = bs.sheets[0].rows;
+    expect(rows.find((r) => r.section === "Total assets")?.amount).toBe(rows.find((r) => r.section === "Liabilities and equity")?.amount);
   });
 
   it("the ledger stays balanced", async () => {
