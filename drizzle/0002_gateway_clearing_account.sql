@@ -1,0 +1,1 @@
+ALTER TABLE "gateway_fee_rules" ADD COLUMN "clearing_account_code" text DEFAULT '1020' NOT NULL;

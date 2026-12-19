@@ -1,0 +1,1375 @@
+/**
+ * JAN MAYEN ERP — database schema (PostgreSQL 16, Drizzle ORM).
+ *
+ * Conventions
+ *  - Money is numeric(14,2) in MYR unless a column says otherwise; unit costs use scale 4.
+ *  - `*_source` timestamps come from the external system (Shopify/Buffer); `synced_at` is when the ERP stored them.
+ *  - External IDs (Shopify GIDs, Buffer IDs) are unique so re-imports update rows instead of duplicating them.
+ *  - Every stock change is a row in stock_movements; every financial posting is a balanced journal entry.
+ */
+import { sql } from "drizzle-orm";
+import {
+  bigserial,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const money = (name: string) => numeric(name, { precision: 14, scale: 2 });
+const unitCost = (name: string) => numeric(name, { precision: 14, scale: 4 });
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const createdAt = () => ts("created_at").notNull().defaultNow();
+const updatedAt = () => ts("updated_at").notNull().defaultNow();
+
+export type Role =
+  | "super_admin"
+  | "director"
+  | "finance"
+  | "inventory_manager"
+  | "marketing_manager"
+  | "operations";
+
+/* ───────────────────────────── Identity, security & audit ───────────────────────────── */
+
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    role: text("role").$type<Role>().notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
+    failedLoginCount: integer("failed_login_count").notNull().default(0),
+    lockedUntil: ts("locked_until"),
+    lastLoginAt: ts("last_login_at"),
+    passwordChangedAt: ts("password_changed_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("users_email_uq").on(sql`lower(${t.email})`)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    /** sha256 of the opaque session token; the raw token only ever lives in the httpOnly cookie. */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+    expiresAt: ts("expires_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const loginAttempts = pgTable(
+  "login_attempts",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    email: text("email").notNull(),
+    ip: text("ip"),
+    success: boolean("success").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("login_attempts_ip_idx").on(t.ip, t.createdAt), index("login_attempts_email_idx").on(t.email, t.createdAt)],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    summary: text("summary"),
+    before: jsonb("before"),
+    after: jsonb("after"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_logs_entity_idx").on(t.entityType, t.entityId), index("audit_logs_created_idx").on(t.createdAt)],
+);
+
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: updatedAt(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+});
+
+/** Secrets for third-party APIs, AES-256-GCM encrypted with APP_ENCRYPTION_KEY. Never returned to the browser. */
+export const integrationCredentials = pgTable("integration_credentials", {
+  provider: text("provider").primaryKey(), // shopify | buffer | anthropic | smtp
+  encryptedPayload: text("encrypted_payload").notNull(),
+  metadata: jsonb("metadata").notNull().default({}), // non-secret: shop domain, organization id, masked hints
+  updatedAt: updatedAt(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+});
+
+export const documentSequences = pgTable("document_sequences", {
+  prefix: text("prefix").primaryKey(),
+  nextValue: integer("next_value").notNull().default(1),
+});
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    type: text("type").notNull(), // new_order | low_stock | sync_failure | report_ready | ...
+    severity: text("severity").$type<"info" | "warning" | "critical">().notNull().default("info"),
+    title: text("title").notNull(),
+    body: text("body"),
+    entityType: text("entity_type"),
+    entityId: text("entity_id"),
+    /** Permission needed to see it, e.g. "orders.view". */
+    permission: text("permission"),
+    dedupeKey: text("dedupe_key"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("notifications_created_idx").on(t.createdAt), uniqueIndex("notifications_dedupe_uq").on(t.dedupeKey)],
+);
+
+export const notificationReads = pgTable(
+  "notification_reads",
+  {
+    notificationId: integer("notification_id").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    readAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.notificationId, t.userId] })],
+);
+
+/* ───────────────────────────── Synchronisation ───────────────────────────── */
+
+export const syncRuns = pgTable(
+  "sync_runs",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    provider: text("provider").notNull(), // shopify | buffer
+    resource: text("resource").notNull(), // products | orders | customers | inventory | channels | posts | metrics
+    trigger: text("trigger").$type<"schedule" | "webhook" | "manual" | "initial">().notNull(),
+    status: text("status").$type<"running" | "success" | "partial" | "failed">().notNull().default("running"),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    finishedAt: ts("finished_at"),
+    recordsProcessed: integer("records_processed").notNull().default(0),
+    recordsCreated: integer("records_created").notNull().default(0),
+    recordsUpdated: integer("records_updated").notNull().default(0),
+    recordsFailed: integer("records_failed").notNull().default(0),
+    error: text("error"),
+    details: jsonb("details"),
+    triggeredBy: uuid("triggered_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("sync_runs_provider_idx").on(t.provider, t.resource, t.startedAt)],
+);
+
+export const syncErrors = pgTable(
+  "sync_errors",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    syncRunId: integer("sync_run_id"),
+    provider: text("provider").notNull(),
+    resource: text("resource").notNull(),
+    externalId: text("external_id"),
+    error: text("error").notNull(),
+    payload: jsonb("payload"),
+    retryCount: integer("retry_count").notNull().default(0),
+    resolvedAt: ts("resolved_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sync_errors_open_idx").on(t.provider, t.resolvedAt)],
+);
+
+export const syncState = pgTable(
+  "sync_state",
+  {
+    provider: text("provider").notNull(),
+    resource: text("resource").notNull(),
+    /** High-water mark of the external updated_at we have fully imported. */
+    watermark: ts("watermark"),
+    lastSuccessAt: ts("last_success_at"),
+    lastAttemptAt: ts("last_attempt_at"),
+    lastError: text("last_error"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.resource] })],
+);
+
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    provider: text("provider").notNull(),
+    /** Shopify X-Shopify-Webhook-Id / event id — unique, so a redelivered webhook is ignored. */
+    deliveryId: text("delivery_id").notNull(),
+    topic: text("topic").notNull(),
+    shopDomain: text("shop_domain"),
+    resourceId: text("resource_id"),
+    payload: jsonb("payload").notNull(),
+    status: text("status").$type<"pending" | "processed" | "failed" | "ignored">().notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+    processedAt: ts("processed_at"),
+  },
+  (t) => [uniqueIndex("webhook_events_delivery_uq").on(t.provider, t.deliveryId), index("webhook_events_status_idx").on(t.status)],
+);
+
+/* ───────────────────────────── Catalogue ───────────────────────────── */
+
+export const suppliers = pgTable(
+  "suppliers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    contactName: text("contact_name"),
+    email: text("email"),
+    phone: text("phone"),
+    address: text("address"),
+    country: text("country").default("MY"),
+    currency: text("currency").notNull().default("MYR"),
+    paymentTermsDays: integer("payment_terms_days").notNull().default(30),
+    defaultLeadTimeDays: integer("default_lead_time_days").notNull().default(21),
+    taxId: text("tax_id"), // LHDN TIN
+    businessRegNo: text("business_reg_no"), // SSM BRN
+    sstNo: text("sst_no"),
+    bankName: text("bank_name"),
+    bankAccountName: text("bank_account_name"),
+    bankAccountNo: text("bank_account_no"),
+    notes: text("notes"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("suppliers_code_uq").on(t.code)],
+);
+
+export const products = pgTable(
+  "products",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    title: text("title").notNull(),
+    handle: text("handle"),
+    descriptionHtml: text("description_html"),
+    productType: text("product_type"),
+    category: text("category"), // Shopify taxonomy full name, or ERP category
+    collectionName: text("collection_name"), // primary collection used for reporting (editable)
+    season: text("season"),
+    vendor: text("vendor"),
+    status: text("status").notNull().default("ACTIVE"), // ACTIVE | DRAFT | ARCHIVED
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    imageUrl: text("image_url"),
+    images: jsonb("images").$type<{ url: string; altText?: string | null }[]>().notNull().default([]),
+    defaultSupplierId: uuid("default_supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    source: text("source").$type<"shopify" | "erp">().notNull().default("shopify"),
+    createdAtSource: ts("created_at_source"),
+    updatedAtSource: ts("updated_at_source"),
+    syncedAt: ts("synced_at"),
+    deletedAt: ts("deleted_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("products_shopify_uq").on(t.shopifyId), index("products_title_idx").on(t.title)],
+);
+
+export const collections = pgTable(
+  "collections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    title: text("title").notNull(),
+    handle: text("handle"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("collections_shopify_uq").on(t.shopifyId)],
+);
+
+export const productCollections = pgTable(
+  "product_collections",
+  {
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    collectionId: uuid("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.productId, t.collectionId] })],
+);
+
+export const variants = pgTable(
+  "variants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    shopifyId: text("shopify_id"),
+    shopifyInventoryItemId: text("shopify_inventory_item_id"),
+    sku: text("sku"),
+    barcode: text("barcode"),
+    title: text("title").notNull(),
+    color: text("color"),
+    size: text("size"),
+    design: text("design"),
+    options: jsonb("options").$type<{ name: string; value: string }[]>().notNull().default([]),
+    position: integer("position").notNull().default(1),
+    price: money("price").notNull().default("0"),
+    compareAtPrice: money("compare_at_price"),
+    /** Cost recorded in Shopify (InventoryItem.unitCost). Used until the ERP has its own receipt history. */
+    shopifyUnitCost: unitCost("shopify_unit_cost"),
+    /** ERP weighted-average landed cost, updated by goods receipts. */
+    avgCost: unitCost("avg_cost"),
+    tracked: boolean("tracked").notNull().default(true),
+    taxable: boolean("taxable").notNull().default(true),
+    imageUrl: text("image_url"),
+    status: text("status").notNull().default("active"), // active | discontinued
+    reorderPoint: integer("reorder_point"),
+    reorderQty: integer("reorder_qty"),
+    leadTimeDays: integer("lead_time_days"),
+    weightGrams: integer("weight_grams"),
+    preferredSupplierId: uuid("preferred_supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    createdAtSource: ts("created_at_source"),
+    deletedAt: ts("deleted_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("variants_shopify_uq").on(t.shopifyId),
+    uniqueIndex("variants_inventory_item_uq").on(t.shopifyInventoryItemId),
+    index("variants_product_idx").on(t.productId),
+    index("variants_sku_idx").on(t.sku),
+  ],
+);
+
+/* ───────────────────────────── Warehouses & stock ───────────────────────────── */
+
+export const warehouses = pgTable(
+  "warehouses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    /** shopify_location: quantities mirror Shopify. erp: stock is fully managed in the ERP. */
+    type: text("type").$type<"shopify_location" | "erp">().notNull().default("erp"),
+    shopifyLocationId: text("shopify_location_id"),
+    address: text("address"),
+    isActive: boolean("is_active").notNull().default(true),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("warehouses_code_uq").on(t.code), uniqueIndex("warehouses_shopify_uq").on(t.shopifyLocationId)],
+);
+
+export const stockLevels = pgTable(
+  "stock_levels",
+  {
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => variants.id, { onDelete: "cascade" }),
+    warehouseId: uuid("warehouse_id")
+      .notNull()
+      .references(() => warehouses.id, { onDelete: "cascade" }),
+    onHand: integer("on_hand").notNull().default(0),
+    available: integer("available").notNull().default(0),
+    committed: integer("committed").notNull().default(0),
+    reserved: integer("reserved").notNull().default(0),
+    damaged: integer("damaged").notNull().default(0),
+    incoming: integer("incoming").notNull().default(0),
+    shopifySyncedAt: ts("shopify_synced_at"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.variantId, t.warehouseId] }), index("stock_levels_wh_idx").on(t.warehouseId)],
+);
+
+export type MovementType =
+  | "opening"
+  | "sale"
+  | "return"
+  | "purchase_receipt"
+  | "adjustment"
+  | "transfer_out"
+  | "transfer_in"
+  | "stocktake"
+  | "damage"
+  | "write_off"
+  | "shopify_sync";
+
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    movementNo: text("movement_no").notNull(),
+    movementDate: ts("movement_date").notNull().defaultNow(),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => variants.id, { onDelete: "restrict" }),
+    warehouseId: uuid("warehouse_id")
+      .notNull()
+      .references(() => warehouses.id, { onDelete: "restrict" }),
+    movementType: text("movement_type").$type<MovementType>().notNull(),
+    /** Change in on-hand units (positive in, negative out). */
+    quantity: integer("quantity").notNull(),
+    /** Change in the damaged bucket (subset of on-hand). */
+    damagedDelta: integer("damaged_delta").notNull().default(0),
+    unitCost: unitCost("unit_cost"),
+    onHandAfter: integer("on_hand_after"),
+    referenceType: text("reference_type"), // order | refund | grn | adjustment | transfer | stocktake | shopify
+    referenceId: text("reference_id"),
+    referenceNo: text("reference_no"),
+    note: text("note"),
+    source: text("source").$type<"erp" | "shopify" | "system">().notNull().default("erp"),
+    shopifyPushStatus: text("shopify_push_status").$type<"not_applicable" | "pushed" | "failed">().notNull().default("not_applicable"),
+    idempotencyKey: text("idempotency_key"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("stock_movements_variant_idx").on(t.variantId, t.movementDate),
+    index("stock_movements_ref_idx").on(t.referenceType, t.referenceId),
+    uniqueIndex("stock_movements_idem_uq").on(t.idempotencyKey),
+  ],
+);
+
+/** FIFO receipt layers, used for stock ageing (valuation uses weighted-average cost). */
+export const costLayers = pgTable(
+  "cost_layers",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => variants.id, { onDelete: "cascade" }),
+    receivedAt: ts("received_at").notNull(),
+    quantityReceived: integer("quantity_received").notNull(),
+    quantityRemaining: integer("quantity_remaining").notNull(),
+    unitCost: unitCost("unit_cost").notNull(),
+    sourceType: text("source_type").notNull(), // opening | grn | return | adjustment
+    sourceId: text("source_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("cost_layers_variant_idx").on(t.variantId, t.receivedAt), check("cost_layers_remaining_ck", sql`${t.quantityRemaining} >= 0`)],
+);
+
+export const stockAdjustments = pgTable("stock_adjustments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  adjustmentNo: text("adjustment_no").notNull().unique(),
+  warehouseId: uuid("warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  reason: text("reason").notNull(), // correction | damage | write_off | found | sample | gift | other
+  status: text("status").$type<"draft" | "posted">().notNull().default("draft"),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  postedBy: uuid("posted_by").references(() => users.id, { onDelete: "set null" }),
+  postedAt: ts("posted_at"),
+  createdAt: createdAt(),
+});
+
+export const stockAdjustmentLines = pgTable("stock_adjustment_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  adjustmentId: uuid("adjustment_id")
+    .notNull()
+    .references(() => stockAdjustments.id, { onDelete: "cascade" }),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => variants.id),
+  quantity: integer("quantity").notNull(), // signed delta
+  note: text("note"),
+});
+
+export const stockTransfers = pgTable("stock_transfers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  transferNo: text("transfer_no").notNull().unique(),
+  fromWarehouseId: uuid("from_warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  toWarehouseId: uuid("to_warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  status: text("status").$type<"draft" | "in_transit" | "received" | "cancelled">().notNull().default("draft"),
+  note: text("note"),
+  shippedAt: ts("shipped_at"),
+  receivedAt: ts("received_at"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+export const stockTransferLines = pgTable("stock_transfer_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  transferId: uuid("transfer_id")
+    .notNull()
+    .references(() => stockTransfers.id, { onDelete: "cascade" }),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => variants.id),
+  quantity: integer("quantity").notNull(),
+  receivedQuantity: integer("received_quantity"),
+});
+
+export const stocktakes = pgTable("stocktakes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  stocktakeNo: text("stocktake_no").notNull().unique(),
+  warehouseId: uuid("warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  status: text("status").$type<"counting" | "posted" | "cancelled">().notNull().default("counting"),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  postedBy: uuid("posted_by").references(() => users.id, { onDelete: "set null" }),
+  postedAt: ts("posted_at"),
+  createdAt: createdAt(),
+});
+
+export const stocktakeLines = pgTable(
+  "stocktake_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    stocktakeId: uuid("stocktake_id")
+      .notNull()
+      .references(() => stocktakes.id, { onDelete: "cascade" }),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => variants.id),
+    systemQty: integer("system_qty").notNull(),
+    countedQty: integer("counted_qty"),
+  },
+  (t) => [uniqueIndex("stocktake_lines_uq").on(t.stocktakeId, t.variantId)],
+);
+
+/* ───────────────────────────── Purchasing ───────────────────────────── */
+
+export const purchaseRequisitions = pgTable("purchase_requisitions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requisitionNo: text("requisition_no").notNull().unique(),
+  status: text("status").$type<"draft" | "submitted" | "approved" | "rejected" | "converted">().notNull().default("draft"),
+  neededBy: date("needed_by"),
+  note: text("note"),
+  requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+  approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+  approvedAt: ts("approved_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const purchaseRequisitionLines = pgTable("purchase_requisition_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requisitionId: uuid("requisition_id")
+    .notNull()
+    .references(() => purchaseRequisitions.id, { onDelete: "cascade" }),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => variants.id),
+  quantity: integer("quantity").notNull(),
+  supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+  estimatedUnitCost: unitCost("estimated_unit_cost"),
+  note: text("note"),
+});
+
+export const purchaseOrders = pgTable(
+  "purchase_orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    poNo: text("po_no").notNull().unique(),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id),
+    requisitionId: uuid("requisition_id").references(() => purchaseRequisitions.id, { onDelete: "set null" }),
+    status: text("status")
+      .$type<"draft" | "approved" | "sent" | "partially_received" | "received" | "closed" | "cancelled">()
+      .notNull()
+      .default("draft"),
+    orderDate: date("order_date").notNull(),
+    expectedDate: date("expected_date"),
+    currency: text("currency").notNull().default("MYR"),
+    exchangeRate: numeric("exchange_rate", { precision: 14, scale: 6 }).notNull().default("1"),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: ts("approved_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("purchase_orders_supplier_idx").on(t.supplierId)],
+);
+
+export const purchaseOrderLines = pgTable("purchase_order_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  purchaseOrderId: uuid("purchase_order_id")
+    .notNull()
+    .references(() => purchaseOrders.id, { onDelete: "cascade" }),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => variants.id),
+  description: text("description"),
+  quantity: integer("quantity").notNull(),
+  /** Price in the PO currency. */
+  unitCost: unitCost("unit_cost").notNull(),
+  quantityReceived: integer("quantity_received").notNull().default(0),
+});
+
+export const goodsReceipts = pgTable("goods_receipts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  grnNo: text("grn_no").notNull().unique(),
+  purchaseOrderId: uuid("purchase_order_id")
+    .notNull()
+    .references(() => purchaseOrders.id),
+  warehouseId: uuid("warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  receivedDate: date("received_date").notNull(),
+  status: text("status").$type<"draft" | "posted" | "cancelled">().notNull().default("draft"),
+  note: text("note"),
+  receivedBy: uuid("received_by").references(() => users.id, { onDelete: "set null" }),
+  postedAt: ts("posted_at"),
+  createdAt: createdAt(),
+});
+
+export const goodsReceiptLines = pgTable("goods_receipt_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  goodsReceiptId: uuid("goods_receipt_id")
+    .notNull()
+    .references(() => goodsReceipts.id, { onDelete: "cascade" }),
+  purchaseOrderLineId: uuid("purchase_order_line_id")
+    .notNull()
+    .references(() => purchaseOrderLines.id),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => variants.id),
+  quantity: integer("quantity").notNull(),
+  /** Supplier price converted to MYR. */
+  unitCostMyr: unitCost("unit_cost_myr").notNull(),
+  /** Allocated landed charges per unit (MYR), set when the GRN is posted. */
+  landedCostPerUnit: unitCost("landed_cost_per_unit").notNull().default("0"),
+});
+
+/** Freight, duties, packaging etc. allocated across a GRN's lines. */
+export const landedCostCharges = pgTable("landed_cost_charges", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  goodsReceiptId: uuid("goods_receipt_id")
+    .notNull()
+    .references(() => goodsReceipts.id, { onDelete: "cascade" }),
+  chargeType: text("charge_type").$type<"shipping" | "import_duty" | "packaging" | "insurance" | "customs_clearance" | "other">().notNull(),
+  description: text("description"),
+  amount: money("amount").notNull(),
+  allocationMethod: text("allocation_method").$type<"value" | "quantity" | "weight">().notNull().default("value"),
+  supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+export const supplierInvoices = pgTable(
+  "supplier_invoices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    internalNo: text("internal_no").notNull().unique(),
+    supplierInvoiceNo: text("supplier_invoice_no").notNull(),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
+    goodsReceiptId: uuid("goods_receipt_id").references(() => goodsReceipts.id, { onDelete: "set null" }),
+    invoiceDate: date("invoice_date").notNull(),
+    dueDate: date("due_date").notNull(),
+    currency: text("currency").notNull().default("MYR"),
+    exchangeRate: numeric("exchange_rate", { precision: 14, scale: 6 }).notNull().default("1"),
+    subtotal: money("subtotal").notNull(),
+    taxAmount: money("tax_amount").notNull().default("0"),
+    total: money("total").notNull(),
+    totalMyr: money("total_myr").notNull(),
+    amountPaidMyr: money("amount_paid_myr").notNull().default("0"),
+    status: text("status").$type<"draft" | "posted" | "partially_paid" | "paid" | "void">().notNull().default("draft"),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("supplier_invoices_uq").on(t.supplierId, t.supplierInvoiceNo)],
+);
+
+export const supplierInvoiceLines = pgTable("supplier_invoice_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  supplierInvoiceId: uuid("supplier_invoice_id")
+    .notNull()
+    .references(() => supplierInvoices.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  accountId: uuid("account_id").notNull(),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull().default("1"),
+  unitPrice: unitCost("unit_price").notNull(),
+  amount: money("amount").notNull(),
+  taxCode: text("tax_code"),
+});
+
+export const supplierPayments = pgTable("supplier_payments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paymentNo: text("payment_no").notNull().unique(),
+  supplierId: uuid("supplier_id")
+    .notNull()
+    .references(() => suppliers.id),
+  paymentDate: date("payment_date").notNull(),
+  bankAccountId: uuid("bank_account_id").notNull(),
+  amountMyr: money("amount_myr").notNull(),
+  reference: text("reference"),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+export const supplierPaymentAllocations = pgTable("supplier_payment_allocations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paymentId: uuid("payment_id")
+    .notNull()
+    .references(() => supplierPayments.id, { onDelete: "cascade" }),
+  supplierInvoiceId: uuid("supplier_invoice_id")
+    .notNull()
+    .references(() => supplierInvoices.id),
+  amountMyr: money("amount_myr").notNull(),
+});
+
+/* ───────────────────────────── Customers & sales ───────────────────────────── */
+
+export const customers = pgTable(
+  "customers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    email: text("email"),
+    phone: text("phone"),
+    city: text("city"),
+    state: text("state"),
+    country: text("country"),
+    countryCode: text("country_code"),
+    postcode: text("postcode"),
+    emailMarketingState: text("email_marketing_state"), // SUBSCRIBED | NOT_SUBSCRIBED | UNSUBSCRIBED | PENDING ...
+    emailMarketingConsentAt: ts("email_marketing_consent_at"),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    accountState: text("account_state"),
+    taxId: text("tax_id"), // buyer TIN for LHDN e-Invoice where provided
+    note: text("note"),
+    createdAtSource: ts("created_at_source"),
+    updatedAtSource: ts("updated_at_source"),
+    syncedAt: ts("synced_at"),
+    // Derived metrics (refreshed by the CRM job from order data)
+    firstOrderAt: ts("first_order_at"),
+    lastOrderAt: ts("last_order_at"),
+    ordersCount: integer("orders_count").notNull().default(0),
+    totalSpent: money("total_spent").notNull().default("0"),
+    averageOrderValue: money("average_order_value").notNull().default("0"),
+    clvEstimate: money("clv_estimate"),
+    preferredCategory: text("preferred_category"),
+    rfmScore: text("rfm_score"),
+    segment: text("segment"),
+    metricsUpdatedAt: ts("metrics_updated_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("customers_shopify_uq").on(t.shopifyId), index("customers_email_idx").on(sql`lower(${t.email})`), index("customers_segment_idx").on(t.segment)],
+);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    orderNumber: text("order_number").notNull(),
+    channel: text("channel").notNull().default("online_store"),
+    sourceName: text("source_name"),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    email: text("email"),
+    processedAt: ts("processed_at").notNull(),
+    createdAtSource: ts("created_at_source"),
+    updatedAtSource: ts("updated_at_source"),
+    cancelledAt: ts("cancelled_at"),
+    cancelReason: text("cancel_reason"),
+    closedAt: ts("closed_at"),
+    test: boolean("test").notNull().default(false),
+    /** Excluded from sales/profit reporting (test order or cancelled without payment). */
+    isExcluded: boolean("is_excluded").notNull().default(false),
+    excludedReason: text("excluded_reason"),
+    financialStatus: text("financial_status"),
+    fulfillmentStatus: text("fulfillment_status"),
+    returnStatus: text("return_status"),
+    currency: text("currency").notNull().default("MYR"),
+    taxesIncluded: boolean("taxes_included").notNull().default(false),
+    subtotal: money("subtotal").notNull().default("0"),
+    totalDiscounts: money("total_discounts").notNull().default("0"),
+    totalShipping: money("total_shipping").notNull().default("0"),
+    totalTax: money("total_tax").notNull().default("0"),
+    totalPrice: money("total_price").notNull().default("0"),
+    totalRefunded: money("total_refunded").notNull().default("0"),
+    currentTotal: money("current_total").notNull().default("0"),
+    /** Product sales before discounts, excluding tax. */
+    grossSales: money("gross_sales").notNull().default("0"),
+    /** Line-level discounts excluding tax. */
+    discountAmount: money("discount_amount").notNull().default("0"),
+    /** Product sales after discounts, excluding tax and shipping. */
+    netSales: money("net_sales").notNull().default("0"),
+    /** Shipping charged to the customer after shipping discounts, excluding tax. */
+    shippingIncome: money("shipping_income").notNull().default("0"),
+    cogs: money("cogs").notNull().default("0"),
+    /** Gateway fees reported by Shopify transactions (Shopify Payments only). */
+    gatewayFeesActual: money("gateway_fees_actual").notNull().default("0"),
+    /** Management estimate from Settings → gateway fee rules when no actual fee is available. */
+    gatewayFeesEstimated: money("gateway_fees_estimated").notNull().default("0"),
+    /** Actual courier cost paid by JAN MAYEN (entered or imported). */
+    shippingCost: money("shipping_cost"),
+    amountReceived: money("amount_received").notNull().default("0"),
+    paymentGateways: text("payment_gateways").array().notNull().default(sql`'{}'::text[]`),
+    discountCodes: text("discount_codes").array().notNull().default(sql`'{}'::text[]`),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    note: text("note"),
+    shipCity: text("ship_city"),
+    shipState: text("ship_state"),
+    shipCountry: text("ship_country"),
+    shipCountryCode: text("ship_country_code"),
+    shipPostcode: text("ship_postcode"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    utmContent: text("utm_content"),
+    utmTerm: text("utm_term"),
+    firstUtmSource: text("first_utm_source"),
+    firstUtmCampaign: text("first_utm_campaign"),
+    referrerSource: text("referrer_source"),
+    landingPage: text("landing_page"),
+    raw: jsonb("raw"),
+    syncedAt: ts("synced_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("orders_shopify_uq").on(t.shopifyId),
+    index("orders_processed_idx").on(t.processedAt),
+    index("orders_customer_idx").on(t.customerId),
+    index("orders_utm_campaign_idx").on(t.utmCampaign),
+  ],
+);
+
+export const orderLines = pgTable(
+  "order_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    shopifyId: text("shopify_id"),
+    variantId: uuid("variant_id").references(() => variants.id, { onDelete: "set null" }),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    sku: text("sku"),
+    title: text("title").notNull(),
+    variantTitle: text("variant_title"),
+    quantity: integer("quantity").notNull(),
+    currentQuantity: integer("current_quantity").notNull(),
+    unitPrice: money("unit_price").notNull(),
+    grossAmount: money("gross_amount").notNull(),
+    discountAmount: money("discount_amount").notNull().default("0"),
+    netAmount: money("net_amount").notNull(),
+    taxAmount: money("tax_amount").notNull().default("0"),
+    unitCost: unitCost("unit_cost"),
+    costSource: text("cost_source").$type<"erp_avg_cost" | "shopify_unit_cost" | "missing">().notNull().default("missing"),
+    cogsAmount: money("cogs_amount").notNull().default("0"),
+  },
+  (t) => [uniqueIndex("order_lines_shopify_uq").on(t.shopifyId), index("order_lines_order_idx").on(t.orderId), index("order_lines_variant_idx").on(t.variantId)],
+);
+
+export const orderTaxLines = pgTable("order_tax_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orderId: uuid("order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  rate: numeric("rate", { precision: 8, scale: 6 }),
+  amount: money("amount").notNull(),
+});
+
+export const orderShippingLines = pgTable("order_shipping_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orderId: uuid("order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "cascade" }),
+  title: text("title"),
+  code: text("code"),
+  originalPrice: money("original_price").notNull().default("0"),
+  discountedPrice: money("discounted_price").notNull().default("0"),
+});
+
+export const orderRefunds = pgTable(
+  "order_refunds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    refundedAt: ts("refunded_at").notNull(),
+    note: text("note"),
+    totalRefunded: money("total_refunded").notNull().default("0"),
+    /** Refunded product value excluding tax (returns). */
+    returnsAmount: money("returns_amount").notNull().default("0"),
+    /** Cost of restocked units (reverses COGS). */
+    cogsReversed: money("cogs_reversed").notNull().default("0"),
+  },
+  (t) => [uniqueIndex("order_refunds_shopify_uq").on(t.shopifyId), index("order_refunds_date_idx").on(t.refundedAt)],
+);
+
+export const orderRefundLines = pgTable("order_refund_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  refundId: uuid("refund_id")
+    .notNull()
+    .references(() => orderRefunds.id, { onDelete: "cascade" }),
+  orderLineId: uuid("order_line_id").references(() => orderLines.id, { onDelete: "set null" }),
+  quantity: integer("quantity").notNull(),
+  restockType: text("restock_type"),
+  subtotal: money("subtotal").notNull().default("0"),
+  taxAmount: money("tax_amount").notNull().default("0"),
+});
+
+export const orderTransactions = pgTable(
+  "order_transactions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    status: text("status").notNull(),
+    gateway: text("gateway"),
+    amount: money("amount").notNull(),
+    fee: money("fee").notNull().default("0"),
+    processedAt: ts("processed_at"),
+  },
+  (t) => [uniqueIndex("order_transactions_shopify_uq").on(t.shopifyId)],
+);
+
+export const fulfillments = pgTable(
+  "fulfillments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    shopifyId: text("shopify_id"),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    status: text("status"),
+    trackingCompany: text("tracking_company"),
+    trackingNumber: text("tracking_number"),
+    trackingUrl: text("tracking_url"),
+    createdAtSource: ts("created_at_source"),
+    updatedAtSource: ts("updated_at_source"),
+  },
+  (t) => [uniqueIndex("fulfillments_shopify_uq").on(t.shopifyId)],
+);
+
+/* ───────────────────────────── Accounting (management ledger) ───────────────────────────── */
+
+export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    type: text("type").$type<AccountType>().notNull(),
+    /** Finer classification used by statements: bank, receivable, inventory, payable, tax_payable, revenue, cogs, opex, marketing ... */
+    subtype: text("subtype").notNull(),
+    cashFlowCategory: text("cash_flow_category").$type<"cash" | "operating" | "investing" | "financing">().notNull().default("operating"),
+    description: text("description"),
+    isSystem: boolean("is_system").notNull().default(false),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("accounts_code_uq").on(t.code)],
+);
+
+export const journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entryNo: text("entry_no").notNull(),
+    entryDate: date("entry_date").notNull(),
+    description: text("description").notNull(),
+    sourceType: text("source_type").notNull(), // manual | shopify_order | shopify_refund | shopify_payment | grn | supplier_invoice | supplier_payment | expense | stock_adjustment | ...
+    sourceId: text("source_id"),
+    /** Distinguishes multiple postings for one source, e.g. "sale" and "payment:<txn id>". */
+    sourceEvent: text("source_event").notNull().default("main"),
+    status: text("status").$type<"posted" | "void">().notNull().default("posted"),
+    reversalOfId: uuid("reversal_of_id"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("journal_entries_no_uq").on(t.entryNo),
+    uniqueIndex("journal_entries_source_uq").on(t.sourceType, t.sourceId, t.sourceEvent),
+    index("journal_entries_date_idx").on(t.entryDate),
+  ],
+);
+
+export const journalLines = pgTable(
+  "journal_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    journalEntryId: uuid("journal_entry_id")
+      .notNull()
+      .references(() => journalEntries.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    debit: money("debit").notNull().default("0"),
+    credit: money("credit").notNull().default("0"),
+    description: text("description"),
+    customerId: uuid("customer_id"),
+    supplierId: uuid("supplier_id"),
+    taxCode: text("tax_code"),
+  },
+  (t) => [
+    index("journal_lines_entry_idx").on(t.journalEntryId),
+    index("journal_lines_account_idx").on(t.accountId),
+    check("journal_lines_nonneg_ck", sql`${t.debit} >= 0 AND ${t.credit} >= 0 AND NOT (${t.debit} > 0 AND ${t.credit} > 0)`),
+  ],
+);
+
+export const taxCodes = pgTable("tax_codes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  rate: numeric("rate", { precision: 6, scale: 4 }).notNull(),
+  type: text("type").$type<"sales_tax" | "service_tax" | "exempt" | "out_of_scope">().notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  note: text("note"),
+});
+
+export const expenseCategories = pgTable("expense_categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  isMarketing: boolean("is_marketing").notNull().default(false),
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+export const bankAccounts = pgTable("bank_accounts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  bankName: text("bank_name"),
+  accountNoMasked: text("account_no_masked"),
+  currency: text("currency").notNull().default("MYR"),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const expenses = pgTable(
+  "expenses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    expenseNo: text("expense_no").notNull().unique(),
+    expenseDate: date("expense_date").notNull(),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => expenseCategories.id),
+    payee: text("payee"),
+    description: text("description").notNull(),
+    amount: money("amount").notNull(), // excluding tax
+    taxAmount: money("tax_amount").notNull().default("0"),
+    total: money("total").notNull(),
+    paymentMethod: text("payment_method").$type<"bank" | "cash" | "card" | "unpaid">().notNull().default("bank"),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id),
+    supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    campaignId: uuid("campaign_id"),
+    orderId: uuid("order_id"),
+    reference: text("reference"),
+    status: text("status").$type<"posted" | "void">().notNull().default("posted"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("expenses_date_idx").on(t.expenseDate), index("expenses_campaign_idx").on(t.campaignId)],
+);
+
+export const bankStatementLines = pgTable(
+  "bank_statement_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bankAccountId: uuid("bank_account_id")
+      .notNull()
+      .references(() => bankAccounts.id, { onDelete: "cascade" }),
+    txnDate: date("txn_date").notNull(),
+    description: text("description").notNull(),
+    reference: text("reference"),
+    /** Positive = money in, negative = money out. */
+    amount: money("amount").notNull(),
+    balance: money("balance"),
+    importBatch: text("import_batch"),
+    /** Hash of date+amount+description+reference+occurrence so re-importing a statement never duplicates lines. */
+    dedupeHash: text("dedupe_hash").notNull(),
+    status: text("status").$type<"unmatched" | "matched" | "excluded">().notNull().default("unmatched"),
+    matchedJournalLineId: uuid("matched_journal_line_id").references(() => journalLines.id, { onDelete: "set null" }),
+    matchedBy: uuid("matched_by").references(() => users.id, { onDelete: "set null" }),
+    matchedAt: ts("matched_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("bank_statement_lines_dedupe_uq").on(t.bankAccountId, t.dedupeHash)],
+);
+
+export const gatewayFeeRules = pgTable("gateway_fee_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  gateway: text("gateway").notNull().unique(), // matches Shopify transaction gateway name
+  percent: numeric("percent", { precision: 6, scale: 4 }).notNull().default("0"),
+  fixedFee: money("fixed_fee").notNull().default("0"),
+  /** GL account that receives this gateway's customer payments: 1010 bank for direct transfers, 1020 clearing for card gateways. */
+  clearingAccountCode: text("clearing_account_code").notNull().default("1020"),
+  note: text("note"),
+});
+
+/** LHDN e-Invoice documents prepared by the ERP (submission requires MyInvois onboarding; see docs). */
+export const einvoiceDocuments = pgTable(
+  "einvoice_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentType: text("document_type").$type<"invoice" | "consolidated_invoice" | "credit_note" | "self_billed">().notNull(),
+    sourceType: text("source_type").notNull(),
+    sourceId: text("source_id"),
+    periodStart: date("period_start"),
+    periodEnd: date("period_end"),
+    payload: jsonb("payload").notNull(),
+    status: text("status").$type<"draft" | "ready" | "submitted" | "validated" | "rejected">().notNull().default("draft"),
+    externalUuid: text("external_uuid"),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("einvoice_source_uq").on(t.documentType, t.sourceType, t.sourceId)],
+);
+
+/* ───────────────────────────── Marketing & social ───────────────────────────── */
+
+export const campaigns = pgTable(
+  "campaigns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    objective: text("objective"),
+    channels: text("channels").array().notNull().default(sql`'{}'::text[]`),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date"),
+    budget: money("budget").notNull().default("0"),
+    targetAudience: text("target_audience"),
+    status: text("status").$type<"planned" | "active" | "completed" | "cancelled">().notNull().default("planned"),
+    /** Orders whose last-visit utm_campaign equals this value are attributed to the campaign. */
+    utmCampaign: text("utm_campaign"),
+    /** Orders using any of these discount codes are attributed to the campaign. */
+    discountCodes: text("discount_codes").array().notNull().default(sql`'{}'::text[]`),
+    /** Buffer tag IDs whose posts belong to the campaign. */
+    bufferTagIds: text("buffer_tag_ids").array().notNull().default(sql`'{}'::text[]`),
+    notes: text("notes"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("campaigns_code_uq").on(t.code)],
+);
+
+export const campaignProducts = pgTable(
+  "campaign_products",
+  {
+    campaignId: uuid("campaign_id")
+      .notNull()
+      .references(() => campaigns.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.productId] })],
+);
+
+export const campaignTraffic = pgTable(
+  "campaign_traffic",
+  {
+    campaignId: uuid("campaign_id")
+      .notNull()
+      .references(() => campaigns.id, { onDelete: "cascade" }),
+    trafficDate: date("traffic_date").notNull(),
+    sessions: integer("sessions").notNull().default(0),
+    source: text("source").$type<"shopifyql" | "csv" | "manual">().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.trafficDate] })],
+);
+
+export const socialChannels = pgTable(
+  "social_channels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bufferId: text("buffer_id"),
+    service: text("service").notNull(), // instagram | facebook | tiktok | threads | pinterest | ...
+    name: text("name").notNull(),
+    displayName: text("display_name"),
+    avatar: text("avatar"),
+    isDisconnected: boolean("is_disconnected").notNull().default(false),
+    isLocked: boolean("is_locked").notNull().default(false),
+    timezone: text("timezone"),
+    syncedAt: ts("synced_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("social_channels_buffer_uq").on(t.bufferId)],
+);
+
+export const socialPosts = pgTable(
+  "social_posts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bufferId: text("buffer_id"),
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => socialChannels.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    text: text("text"),
+    postType: text("post_type"), // post | reel | story | carousel | short | ...
+    mediaType: text("media_type"), // image | video | document | text
+    via: text("via"),
+    dueAt: ts("due_at"),
+    sentAt: ts("sent_at"),
+    createdAtSource: ts("created_at_source"),
+    externalLink: text("external_link"),
+    tagIds: text("tag_ids").array().notNull().default(sql`'{}'::text[]`),
+    tagNames: text("tag_names").array().notNull().default(sql`'{}'::text[]`),
+    campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+    // Latest metric values (null = not reported by Buffer for this network)
+    reactions: integer("reactions"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    shares: integer("shares"),
+    reposts: integer("reposts"),
+    saves: integer("saves"),
+    reach: integer("reach"),
+    impressions: integer("impressions"),
+    views: integer("views"),
+    clicks: integer("clicks"),
+    follows: integer("follows"),
+    engagementRate: numeric("engagement_rate", { precision: 8, scale: 4 }),
+    metrics: jsonb("metrics").$type<{ type: string; value: number; unit?: string }[]>(),
+    metricsUpdatedAt: ts("metrics_updated_at"),
+    source: text("source").$type<"buffer" | "csv">().notNull().default("buffer"),
+    syncedAt: ts("synced_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("social_posts_buffer_uq").on(t.bufferId), index("social_posts_sent_idx").on(t.sentAt), index("social_posts_channel_idx").on(t.channelId)],
+);
+
+export const socialPostProducts = pgTable(
+  "social_post_products",
+  {
+    postId: uuid("post_id")
+      .notNull()
+      .references(() => socialPosts.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    matchedBy: text("matched_by").$type<"link" | "title" | "manual">().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.postId, t.productId] })],
+);
+
+export const socialMetricSnapshots = pgTable(
+  "social_metric_snapshots",
+  {
+    postId: uuid("post_id")
+      .notNull()
+      .references(() => socialPosts.id, { onDelete: "cascade" }),
+    capturedOn: date("captured_on").notNull(),
+    metrics: jsonb("metrics").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.postId, t.capturedOn] })],
+);
+
+export const socialFollowerSnapshots = pgTable(
+  "social_follower_snapshots",
+  {
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => socialChannels.id, { onDelete: "cascade" }),
+    snapshotDate: date("snapshot_date").notNull(),
+    followers: integer("followers").notNull(),
+    source: text("source").$type<"manual" | "csv">().notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.snapshotDate] })],
+);
+
+/* ───────────────────────────── Reports & AI ───────────────────────────── */
+
+export const reportRuns = pgTable(
+  "report_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportType: text("report_type").$type<"daily" | "weekly" | "monthly" | "custom">().notNull(),
+    periodStart: date("period_start").notNull(),
+    periodEnd: date("period_end").notNull(),
+    status: text("status").$type<"generating" | "ready" | "failed">().notNull().default("generating"),
+    data: jsonb("data"),
+    error: text("error"),
+    emailedTo: text("emailed_to").array(),
+    generatedBy: uuid("generated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("report_runs_period_uq").on(t.reportType, t.periodStart, t.periodEnd), index("report_runs_created_idx").on(t.createdAt)],
+);
+
+export const aiConversations = pgTable(
+  "ai_conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("ai_conversations_user_idx").on(t.userId, t.updatedAt)],
+);
+
+export const aiMessages = pgTable(
+  "ai_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => aiConversations.id, { onDelete: "cascade" }),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    /** Plain-text rendering shown in the UI. */
+    text: text("text").notNull(),
+    /** Full Messages API content blocks for this turn (assistant tool calls and the user tool results). */
+    apiMessages: jsonb("api_messages").notNull(),
+    /** Tool calls made while answering, with the data sources each one read. */
+    toolCalls: jsonb("tool_calls"),
+    usage: jsonb("usage"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("ai_messages_conversation_idx").on(t.conversationId, t.createdAt)],
+);

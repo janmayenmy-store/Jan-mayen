@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+/* JAN MAYEN — Nordic minimal design tokens */
+@theme {
+  --font-sans: "Helvetica Neue", Helvetica, "Inter", "Segoe UI", Arial, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --color-ink: #141414;          /* primary text, primary buttons */
+  --color-charcoal: #2e2e2e;
+  --color-graphite: #52525b;     /* secondary text */
+  --color-mist: #8a8a8f;         /* tertiary text, axis labels */
+  --color-line: #e7e5e2;         /* hairline borders */
+  --color-fog: #f4f3f1;          /* subtle fills */
+  --color-snow: #fafaf9;         /* app background */
+  --color-paper: #ffffff;
+
+  --color-positive: #2f6b4f;
+  --color-positive-bg: #eaf2ed;
+  --color-negative: #a23b35;
+  --color-negative-bg: #f7e9e7;
+  --color-caution: #8a6212;
+  --color-caution-bg: #f7f0e1;
+  --color-info: #2f4f6b;
+  --color-info-bg: #e9eff5;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+}
+
+html, body { background: var(--color-snow); color: var(--color-ink); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1; }
+
+.eyebrow { font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-mist); font-weight: 500; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Tables */
+.jm-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.jm-table th { text-align: left; font-weight: 500; color: var(--color-graphite); font-size: 0.6875rem; letter-spacing: 0.06em; text-transform: uppercase; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--color-line); white-space: nowrap; background: var(--color-paper); position: sticky; top: 0; }
+.jm-table td { padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--color-line); vertical-align: top; }
+.jm-table tbody tr:hover { background: var(--color-fog); }
+.jm-table td.r, .jm-table th.r { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Form controls */
+.jm-input { width: 100%; border: 1px solid var(--color-line); background: var(--color-paper); border-radius: var(--radius-md); padding: 0.5rem 0.625rem; font-size: 0.8125rem; color: var(--color-ink); outline: none; transition: border-color .15s; }
+.jm-input:focus { border-color: var(--color-ink); }
+.jm-input:disabled { background: var(--color-fog); color: var(--color-mist); }
+
+@media print {
+  aside, header, .no-print { display: none !important; }
+  main { padding: 0 !important; }
+}
