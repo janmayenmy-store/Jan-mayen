@@ -8,6 +8,16 @@ import { gidFor, verifyShopifyHmac } from "@/lib/integrations/shopify/webhooks";
 import { accountBalances } from "@/lib/services/ledger";
 import { CUSTOMER, FakeShopifyClient, ITEM_S, ITEM_XS, ORDER_1001, ORDER_1002, PRODUCT, SHOP, VARIANTS, V_XS, levels, page } from "../fixtures/shopify";
 import { resetDatabase } from "../helpers/db";
+import { salesBreakdown, salesSeries, salesSummary } from "@/lib/services/analytics/sales";
+import { balanceSheet, cashFlow, ledgerCoverage, profitAndLoss, trialBalance } from "@/lib/services/analytics/finance";
+import { inventoryValuation, inventoryTurnover, lowStock, stockAgeing, stockMovers } from "@/lib/services/analytics/inventory";
+import { bestAndSlowSellers, productInsights } from "@/lib/services/analytics/products";
+import { customerOverview, segmentMix, topCustomers } from "@/lib/services/analytics/customers";
+import { campaignPerformance, marketingSpend, socialReferredSales } from "@/lib/services/analytics/marketing";
+import { bestPostingTimes, followerGrowth, socialSummary, topPosts } from "@/lib/services/analytics/social";
+import { refreshCustomerMetrics } from "@/lib/services/crm";
+import { generateReport } from "@/lib/services/reports/scheduled";
+import { toCsv, toPdf, toXlsx } from "@/lib/export";
 
 let currentLevels = levels({ [ITEM_XS]: 5, [ITEM_S]: 3 }, "2026-12-11T00:00:00Z");
 let orders = [ORDER_1001, ORDER_1002];
@@ -156,5 +166,106 @@ describe("Shopify webhooks", () => {
     expect(gidFor("refunds/create", { id: 9, order_id: 5, admin_graphql_api_id: "gid://shopify/Refund/9" })).toBe("gid://shopify/Order/5");
     expect(gidFor("inventory_levels/update", { inventory_item_id: 77, location_id: 1 })).toBe("gid://shopify/InventoryItem/77");
     expect(gidFor("products/delete", { id: 42 })).toBe("gid://shopify/Product/42");
+  });
+});
+
+describe("Analytics over the synced records", () => {
+  const dec = { start: "2026-12-01", end: "2026-12-31" };
+
+  it("sales summary follows the documented definitions", async () => {
+    const s = await salesSummary(dec);
+    expect(s.orders).toBe(1); // #1001 cancelled before payment is excluded
+    expect([s.grossSales, s.discounts, s.returns, s.netSales]).toEqual([220, 20, 100, 100]);
+    expect(s.shippingIncome).toBe(10);
+    expect([s.cogs, s.grossProfit]).toEqual([60, 40]);
+    expect(s.aov).toBe(200);
+    expect([s.units, s.unitsReturned, s.newCustomers]).toEqual([2, 1, 1]);
+    expect(s.linesMissingCost).toBe(0);
+    // Returns land in the period of the refund
+    const beforeRefund = await salesSummary({ start: "2026-12-01", end: "2026-12-14" });
+    expect([beforeRefund.netSales, beforeRefund.returns]).toEqual([200, 0]);
+  });
+
+  it("time series and breakdowns add up to the summary", async () => {
+    const series = await salesSeries(dec, "day");
+    expect(series).toHaveLength(31);
+    expect(series.reduce((a, p) => a + p.netSales, 0)).toBe(100);
+    for (const dim of ["product", "size", "color", "channel", "state", "customer", "utm_campaign", "discount_code", "collection"] as const) {
+      const rows = await salesBreakdown(dec, dim);
+      expect(rows.reduce((a, r) => a + r.netSales, 0), dim).toBe(100);
+    }
+    const bySize = await salesBreakdown(dec, "size");
+    expect(bySize[0]).toMatchObject({ label: "XS", units: 2, unitsReturned: 1, grossProfit: 40 });
+  });
+
+  it("ledger statements agree with operational sales and balance", async () => {
+    const pl = await profitAndLoss(dec);
+    expect([pl.netSales, pl.totalCostOfSales, pl.grossProfit, pl.totalOtherIncome, pl.netProfit]).toEqual([100, 60, 40, 10, 50]);
+    expect((await ledgerCoverage(dec)).unpostedOrders).toBe(0);
+    const tb = await trialBalance("2026-12-31");
+    expect(tb.balanced).toBe(true);
+    const bs = await balanceSheet("2026-12-31");
+    expect(bs.difference).toBe(0);
+    const cf = await cashFlow(dec);
+    expect(cf.operating + cf.totalInvesting + cf.totalFinancing).toBeCloseTo(cf.netChange, 2);
+  });
+
+  it("inventory, product, customer, marketing and social analytics run on real records", async () => {
+    const val = await inventoryValuation();
+    expect(val.onHand).toBe(7);
+    expect(val.value).toBe(420); // 7 units × RM 60
+    expect(await lowStock()).toBeInstanceOf(Array);
+    const movers = await stockMovers(dec);
+    expect(movers.find((m) => m.size === "XS")?.unitsSold).toBe(2);
+    expect((await stockAgeing()).reduce((a, b) => a + b.units, 0)).toBe(7);
+    await inventoryTurnover(dec);
+    const insights = await productInsights(dec);
+    expect(insights[0]).toMatchObject({ netSales: 100, onHand: 7 });
+    expect((await bestAndSlowSellers(dec)).best).toHaveLength(1);
+
+    await refreshCustomerMetrics();
+    const [c] = await topCustomers();
+    expect(c).toMatchObject({ orders: 1, netRevenue: 110 }); // 200 net + 10 shipping − 100 returned
+    expect(["New", "One-time"]).toContain(c.segment);
+    expect((await customerOverview(dec)).newCustomers).toBe(1);
+    expect((await segmentMix()).length).toBeGreaterThan(0);
+
+    const [camp] = await db()
+      .insert(schema.campaigns)
+      .values({ code: "RAYA26", name: "Raya 2026", startDate: "2026-12-01", endDate: "2026-12-31", utmCampaign: "Raya-2026", budget: "500" })
+      .returning();
+    const [perf] = await campaignPerformance({ ids: [camp.id] });
+    expect(perf).toMatchObject({ attributedOrders: 1, attributedNetSales: 100, spend: 0, roas: null });
+    await marketingSpend(dec);
+    expect((await socialReferredSales(dec))[0]).toMatchObject({ source: "instagram", orders: 1 });
+
+    expect((await socialSummary(dec)).totals.posts).toBe(0);
+    await bestPostingTimes(dec);
+    await topPosts(dec);
+    await followerGrowth(dec);
+  });
+});
+
+describe("Reports and exports", () => {
+  it("generates a stored monthly report with sources and renders PDF, Excel and CSV", async () => {
+    const { id, doc } = await generateReport("monthly", { start: "2026-12-01", end: "2026-12-31" });
+    expect(doc.kpis.find((k) => k.label === "Net sales")?.value).toBe(100);
+    expect(doc.meta.map((m) => m.label)).toContain("Sources");
+    const [run] = await db().select().from(schema.reportRuns).where(eq(schema.reportRuns.id, id));
+    expect(run.status).toBe("ready");
+    // Re-running the same period updates the same row
+    const again = await generateReport("monthly", { start: "2026-12-01", end: "2026-12-31" });
+    expect(again.id).toBe(id);
+
+    const pdf = await toPdf(doc);
+    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+    const xlsx = await toXlsx(doc);
+    expect(xlsx.subarray(0, 2).toString()).toBe("PK");
+  });
+
+  it("neutralises spreadsheet formulas in CSV exports", () => {
+    const csv = toCsv({ name: "t", columns: [{ key: "a", label: "A" }, { key: "n", label: "N", format: "money" }], rows: [{ a: "=HYPERLINK(1)", n: -5 }] });
+    expect(csv).toContain("'=HYPERLINK(1)");
+    expect(csv).toContain(",-5");
   });
 });

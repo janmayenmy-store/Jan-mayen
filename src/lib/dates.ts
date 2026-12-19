@@ -125,8 +125,8 @@ export function parsePeriod(searchParams: Record<string, string | string[] | und
     return Array.isArray(v) ? v[0] : v;
   };
   const preset = (get("period") as PeriodPreset) || fallback;
-  const start = get("start");
-  const end = get("end");
+  const start = get("from") ?? get("start");
+  const end = get("to") ?? get("end");
   const valid = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
   if (preset === "custom" && valid(start) && valid(end) && start! <= end!) return { start: start!, end: end!, preset };
   return { ...presetPeriod(preset === "custom" ? fallback : preset), preset: preset === "custom" ? fallback : preset };
