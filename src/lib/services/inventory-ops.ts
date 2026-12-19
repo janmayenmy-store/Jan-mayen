@@ -128,6 +128,14 @@ export async function postAdjustment(id: string, userId: string) {
   return result;
 }
 
+export async function deleteAdjustment(id: string) {
+  const [adj] = await db().select().from(schema.stockAdjustments).where(eq(schema.stockAdjustments.id, id)).limit(1);
+  if (!adj) throw new InventoryError("Adjustment not found");
+  if (adj.status !== "draft") throw new InventoryError("Posted adjustments cannot be deleted; post a new adjustment to correct them");
+  await db().delete(schema.stockAdjustments).where(eq(schema.stockAdjustments.id, id));
+  return adj;
+}
+
 /* ───────────── Transfers ───────────── */
 
 export async function createTransfer(userId: string, input: { fromWarehouseId: string; toWarehouseId: string; note?: string; lines: { variantId: string; quantity: number }[] }) {
@@ -263,6 +271,14 @@ export async function saveCounts(id: string, counts: { lineId: string; countedQt
         .where(and(eq(schema.stocktakeLines.id, c.lineId), eq(schema.stocktakeLines.stocktakeId, id)));
     }
   });
+}
+
+export async function cancelStocktake(id: string) {
+  const [st] = await db().select().from(schema.stocktakes).where(eq(schema.stocktakes.id, id)).limit(1);
+  if (!st) throw new InventoryError("Stocktake not found");
+  if (st.status !== "counting") throw new InventoryError("Only open stocktakes can be cancelled");
+  await db().update(schema.stocktakes).set({ status: "cancelled" }).where(eq(schema.stocktakes.id, id));
+  return st;
 }
 
 /** Sets on-hand to the counted quantity for every counted line (uncounted lines are left unchanged). */

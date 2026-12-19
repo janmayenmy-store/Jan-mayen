@@ -98,7 +98,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Search
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <SelectFilter basePath="/hr/leave" params={params} name="status" label="All statuses" options={["pending", "approved", "rejected", "cancelled"].map((v) => ({ value: v, label: label(v) }))} />
+        <SelectFilter basePath="/hr/leave" params={params} name="status" label="Status" options={["pending", "approved", "rejected", "cancelled"].map((v) => ({ value: v, label: label(v) }))} />
         <SelectFilter basePath="/hr/leave" params={params} name="employee" label="All employees" options={emps.map((e) => ({ value: e.id, label: e.label }))} />
         <SelectFilter basePath="/hr/leave" params={params} name="year" label={String(year)} options={years.filter((y) => y !== String(year)).map((y) => ({ value: y, label: y }))} />
       </div>

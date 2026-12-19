@@ -31,7 +31,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Se
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <SearchBox basePath="/suppliers" params={params} placeholder="Name, code or contact" />
-        <SelectFilter basePath="/suppliers" params={params} name="status" label="Active" options={[{ value: "inactive", label: "Inactive" }, { value: "all", label: "All" }]} />
+        <SelectFilter basePath="/suppliers" params={params} name="status" label="Status" options={[{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]} />
       </div>
       <Card>
         <CardBody className="p-0">

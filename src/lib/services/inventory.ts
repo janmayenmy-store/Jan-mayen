@@ -247,8 +247,11 @@ export async function applyShopifyLevel(
       allowNegative: true,
     });
     if (isFirst && delta > 0) {
+      // On the first import, orders synced earlier may have taken on-hand below zero (sales of stock the ERP
+      // had not seen yet). Only the units Shopify says are on the shelf now become an opening cost layer.
+      const qty = Math.min(delta, Math.max(input.q.onHand, 0));
       const { cost } = await currentUnitCost(tx, input.variantId);
-      await addLayer(tx, { variantId: input.variantId, quantity: delta, unitCost: cost, receivedAt: input.firstSeenAt ?? input.updatedAt, sourceType: "opening" });
+      if (qty > 0) await addLayer(tx, { variantId: input.variantId, quantity: qty, unitCost: cost, receivedAt: input.firstSeenAt ?? input.updatedAt, sourceType: "opening" });
     } else {
       await syncLayersForDelta(tx, input.variantId, delta, input.updatedAt, "shopify_sync");
     }

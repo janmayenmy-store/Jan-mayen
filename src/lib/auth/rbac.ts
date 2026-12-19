@@ -20,6 +20,7 @@ export const PERMISSIONS = [
   "inventory.view",
   "inventory.manage", // adjustments, transfers, stocktakes
   "inventory.valuation", // cost and valuation figures
+  "inventory.warehouses", // add and edit warehouses
   "purchasing.view",
   "purchasing.manage",
   "purchasing.approve",
@@ -72,7 +73,7 @@ const MATRIX: Record<Role, Permission[]> = {
   ],
   inventory_manager: [
     "dashboard.view", "sales.view", "orders.view", "products.view", "products.manage", "inventory.view",
-    "inventory.manage", "inventory.valuation", "purchasing.view", "purchasing.manage", "suppliers.view",
+    "inventory.manage", "inventory.valuation", "inventory.warehouses", "purchasing.view", "purchasing.manage", "suppliers.view",
     "suppliers.manage", "reports.view", "reports.generate", "ai.use", "sync.view", "sync.run", "self.service",
   ],
   marketing_manager: [

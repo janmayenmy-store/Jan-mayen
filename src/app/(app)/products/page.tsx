@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PeriodFilter, SearchBox, SelectFilter } from "@/components/forms/filters";
+import { ProductImage } from "@/components/product-image";
 import { Badge, Card, CardBody, EmptyState, PageHeader, Pagination, Table, Tabs, hrefWith } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
@@ -117,8 +118,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
                     <td>
                       <Link href={`/products/${p.id}`} className="flex items-center gap-3 hover:underline">
                         {p.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={p.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded object-cover" loading="lazy" />
+                          <ProductImage src={p.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded object-cover" />
                         ) : (
                           <span className="h-10 w-10 shrink-0 rounded bg-fog" />
                         )}

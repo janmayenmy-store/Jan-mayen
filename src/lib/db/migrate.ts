@@ -11,7 +11,7 @@ export async function runMigrations() {
   await migrate(db(), { migrationsFolder: folder });
 }
 
-const isMain = process.argv[1] && /migrate\.(ts|mjs|js)$/.test(process.argv[1]);
+const isMain = process.argv[1] && /(^|[\\/])migrate\.(ts|mjs|js)$/.test(process.argv[1]);
 if (isMain) {
   runMigrations()
     .then(async () => {

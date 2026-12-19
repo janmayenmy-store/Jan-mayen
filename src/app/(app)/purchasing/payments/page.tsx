@@ -17,7 +17,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <SelectFilter basePath="/purchasing/payments" params={params} name="supplier" label="All suppliers" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
+        <SelectFilter basePath="/purchasing/payments" params={params} name="supplier" label="Supplier" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
         {can(user.role, "accounting.manage") && (
           <LinkButton href="/purchasing/payments/new" variant="primary">
             <Plus size={15} aria-hidden /> Record payment

@@ -25,8 +25,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Searc
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox basePath="/purchasing/orders" params={params} placeholder="PO number or supplier" />
-          <SelectFilter basePath="/purchasing/orders" params={params} name="status" label="All statuses" options={STATUSES} />
-          <SelectFilter basePath="/purchasing/orders" params={params} name="supplier" label="All suppliers" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
+          <SelectFilter basePath="/purchasing/orders" params={params} name="status" label="Status" options={STATUSES} />
+          <SelectFilter basePath="/purchasing/orders" params={params} name="supplier" label="Supplier" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
         </div>
         {can(user.role, "purchasing.manage") && (
           <LinkButton href="/purchasing/orders/new" variant="primary">

@@ -32,7 +32,7 @@ export async function listSuppliers(f: { q?: string; status?: string }) {
   const conds: SQL[] = [];
   if (f.q) conds.push(sql`(${schema.suppliers.name} ILIKE ${likeTerm(f.q)} OR ${schema.suppliers.code} ILIKE ${likeTerm(f.q)} OR ${schema.suppliers.contactName} ILIKE ${likeTerm(f.q)})`);
   if (f.status === "inactive") conds.push(eq(schema.suppliers.isActive, false));
-  else if (f.status !== "all") conds.push(eq(schema.suppliers.isActive, true));
+  else if (f.status === "active") conds.push(eq(schema.suppliers.isActive, true));
   const [rows, perf] = await Promise.all([
     db().select().from(schema.suppliers).where(and(...conds)).orderBy(asc(schema.suppliers.name)),
     supplierPerformance(),

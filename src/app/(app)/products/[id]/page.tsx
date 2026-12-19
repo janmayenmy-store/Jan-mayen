@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ProductImage } from "@/components/product-image";
 import { notFound } from "next/navigation";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { EntityForm } from "@/components/forms/entity-form";
@@ -62,8 +63,7 @@ export default async function ProductPage({ params }: { params: Promise<{ id: st
             {p.images.length > 0 ? (
               <div className="grid grid-cols-3 gap-2">
                 {p.images.slice(0, 6).map((img, i) => (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img key={img.url} src={img.url} alt={img.altText ?? p.title} className={i === 0 ? "col-span-3 aspect-square w-full rounded object-cover" : "aspect-square w-full rounded object-cover"} loading="lazy" />
+                  <ProductImage key={img.url} src={img.url} alt={img.altText ?? p.title} className={i === 0 ? "col-span-3 aspect-square w-full rounded object-cover" : "aspect-square w-full rounded object-cover"} />
                 ))}
               </div>
             ) : (

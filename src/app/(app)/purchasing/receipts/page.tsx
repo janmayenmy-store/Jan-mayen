@@ -18,7 +18,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Sea
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <SelectFilter basePath="/purchasing/receipts" params={params} name="status" label="All statuses" options={["draft", "posted", "cancelled"].map((s) => ({ value: s, label: label(s) }))} />
+        <SelectFilter basePath="/purchasing/receipts" params={params} name="status" label="Status" options={["draft", "posted", "cancelled"].map((s) => ({ value: s, label: label(s) }))} />
         <p className="text-[12px] text-mist">Receive stock from an open purchase order&apos;s page.</p>
       </div>
       <Card>

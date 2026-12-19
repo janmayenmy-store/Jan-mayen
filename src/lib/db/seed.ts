@@ -56,7 +56,7 @@ export async function seedReferenceData(tx: DbOrTx = db()) {
   }
 }
 
-const isMain = process.argv[1] && /seed\.(ts|mjs|js)$/.test(process.argv[1]);
+const isMain = process.argv[1] && /(^|[\\/])seed\.(ts|mjs|js)$/.test(process.argv[1]);
 if (isMain) {
   seedReferenceData()
     .then(async () => {

@@ -22,7 +22,7 @@ export default async function RequisitionsPage({ searchParams }: { searchParams:
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <SelectFilter basePath="/purchasing/requisitions" params={params} name="status" label="All statuses" options={STATUSES} />
+        <SelectFilter basePath="/purchasing/requisitions" params={params} name="status" label="Status" options={STATUSES} />
         {can(user.role, "purchasing.manage") && (
           <LinkButton href="/purchasing/requisitions/new" variant="primary">
             <Plus size={15} aria-hidden /> New requisition

@@ -126,7 +126,7 @@ export async function stockMovers(p: Period, opts: { limit?: number; classificat
     WITH sold AS (
       SELECT l.variant_id, SUM(l.quantity)::int AS units
       FROM order_lines l JOIN orders o ON o.id = l.order_id
-      WHERE o.processed_at >= ${from} AND o.processed_at < ${to} AND NOT o.is_excluded AND l.variant_id IS NOT NULL
+      WHERE o.processed_at >= ${from} AND o.processed_at < ${to} AND NOT o.is_excluded AND o.cancelled_at IS NULL AND l.variant_id IS NOT NULL
       GROUP BY l.variant_id
     ),
     last_sale AS (
@@ -178,7 +178,7 @@ export async function stockMovers(p: Period, opts: { limit?: number; classificat
       unitsSold: sold,
       sellThrough: st,
       dailyRate: rate,
-      daysOfCover: rate > 0 ? Math.round(onHand / rate) : null,
+      daysOfCover: rate > 0 ? Math.max(0, Math.round(onHand / rate)) : null,
       lastSoldAt: lastSold ? localDate(lastSold) : null,
       value: d.value === null ? null : Math.round(n(d.value) * 100) / 100,
       classification,

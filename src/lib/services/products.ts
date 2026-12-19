@@ -24,12 +24,12 @@ export async function listProducts(f: ProductFilters, opts: { limit: number; off
       collectionName: p.collectionName,
       category: p.category,
       season: p.season,
-      variants: sql<number>`(SELECT count(*)::int FROM variants v WHERE v.product_id = ${p.id} AND v.deleted_at IS NULL)`,
-      minPrice: sql<string | null>`(SELECT min(v.price) FROM variants v WHERE v.product_id = ${p.id} AND v.deleted_at IS NULL)`,
-      maxPrice: sql<string | null>`(SELECT max(v.price) FROM variants v WHERE v.product_id = ${p.id} AND v.deleted_at IS NULL)`,
-      onHand: sql<number>`COALESCE((SELECT sum(sl.on_hand) FROM stock_levels sl JOIN variants v ON v.id = sl.variant_id WHERE v.product_id = ${p.id} AND v.deleted_at IS NULL), 0)::int`,
-      available: sql<number>`COALESCE((SELECT sum(sl.available) FROM stock_levels sl JOIN variants v ON v.id = sl.variant_id WHERE v.product_id = ${p.id} AND v.deleted_at IS NULL), 0)::int`,
-      missingCost: sql<number>`(SELECT count(*)::int FROM variants v WHERE v.product_id = ${p.id} AND v.deleted_at IS NULL AND v.avg_cost IS NULL AND v.shopify_unit_cost IS NULL)`,
+      variants: sql<number>`(SELECT count(*)::int FROM variants v WHERE v.product_id = products.id AND v.deleted_at IS NULL)`,
+      minPrice: sql<string | null>`(SELECT min(v.price) FROM variants v WHERE v.product_id = products.id AND v.deleted_at IS NULL)`,
+      maxPrice: sql<string | null>`(SELECT max(v.price) FROM variants v WHERE v.product_id = products.id AND v.deleted_at IS NULL)`,
+      onHand: sql<number>`COALESCE((SELECT sum(sl.on_hand) FROM stock_levels sl JOIN variants v ON v.id = sl.variant_id WHERE v.product_id = products.id AND v.deleted_at IS NULL), 0)::int`,
+      available: sql<number>`COALESCE((SELECT sum(sl.available) FROM stock_levels sl JOIN variants v ON v.id = sl.variant_id WHERE v.product_id = products.id AND v.deleted_at IS NULL), 0)::int`,
+      missingCost: sql<number>`(SELECT count(*)::int FROM variants v WHERE v.product_id = products.id AND v.deleted_at IS NULL AND v.avg_cost IS NULL AND v.shopify_unit_cost IS NULL)`,
     })
     .from(p)
     .where(where)

@@ -166,7 +166,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
           )}
           {fin && pl && plPrev && (
             <>
-              <KpiCard label="Net profit (management)" value={formatMYR(pl.netProfit)} current={pl.netProfit} previous={plPrev.netProfit} compareLabel={compareLabel} hint={`Net margin ${formatPct(pl.netMargin)}`} href={`/accounting/statements?${qs}`} />
+              <KpiCard label="Net profit (management)" value={formatMYR(pl.netProfit)} current={pl.netProfit} previous={plPrev.netProfit} compareLabel={compareLabel} hint={`Net margin ${formatPct(pl.netMargin)}${pl.totalOtherIncome ? ` · includes ${formatMYR(pl.totalOtherIncome)} other income (e.g. shipping charged)` : ""}${pl.totalMarketing ? ` · after ${formatMYR(pl.totalMarketing)} marketing` : ""}`} href={`/accounting/statements?${qs}`} />
               <KpiCard label="Operating expenses" value={formatMYR(pl.totalOperatingExpenses)} current={pl.totalOperatingExpenses} previous={plPrev.totalOperatingExpenses} upIsGood={false} compareLabel={compareLabel} href={`/accounting/expenses?${qs}`} />
             </>
           )}

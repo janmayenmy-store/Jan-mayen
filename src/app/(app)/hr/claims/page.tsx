@@ -34,7 +34,7 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
-        <SelectFilter basePath="/hr/claims" params={params} name="status" label="All statuses" options={["submitted", "approved", "paid", "rejected", "cancelled"].map((v) => ({ value: v, label: label(v) }))} />
+        <SelectFilter basePath="/hr/claims" params={params} name="status" label="Status" options={["submitted", "approved", "paid", "rejected", "cancelled"].map((v) => ({ value: v, label: label(v) }))} />
         <SelectFilter basePath="/hr/claims" params={params} name="employee" label="All employees" options={emps.map((e) => ({ value: e.id, label: e.label }))} />
         <p className="ml-auto text-[12.5px] text-mist">
           {hr.claimsViaPayroll ? "Approved claims are reimbursed in the next payroll run, or can be paid directly below." : "Approved claims are paid directly from a bank account."}

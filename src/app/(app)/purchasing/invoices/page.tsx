@@ -29,8 +29,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <SelectFilter basePath="/purchasing/invoices" params={params} name="status" label="All statuses" options={STATUSES} />
-          <SelectFilter basePath="/purchasing/invoices" params={params} name="supplier" label="All suppliers" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
+          <SelectFilter basePath="/purchasing/invoices" params={params} name="status" label="Status" options={STATUSES} />
+          <SelectFilter basePath="/purchasing/invoices" params={params} name="supplier" label="Supplier" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
         </div>
         <div className="flex items-center gap-4">
           {outstanding > 0 && (
