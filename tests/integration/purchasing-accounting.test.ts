@@ -1,0 +1,207 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { closeDb, db, schema } from "@/lib/db";
+import { accountBalances } from "@/lib/services/ledger";
+import {
+  allocateCharges,
+  createGoodsReceipt,
+  createPurchaseOrder,
+  createRequisition,
+  convertRequisition,
+  createSupplierInvoice,
+  createSupplierPayment,
+  invoiceLinesFromReceipt,
+  payablesAgeing,
+  postGoodsReceipt,
+  postSupplierInvoice,
+  setPurchaseOrderStatus,
+  setRequisitionStatus,
+  supplierPerformance,
+} from "@/lib/services/purchasing";
+import {
+  bookStatementLine,
+  createExpense,
+  createManualJournal,
+  importBankStatement,
+  matchStatementLine,
+  parseAmount,
+  parseDate,
+  reconciliationSuggestions,
+  reconciliationSummary,
+  voidExpense,
+} from "@/lib/services/accounting";
+import { createAdjustment, postAdjustment } from "@/lib/services/inventory-ops";
+import { profitAndLoss, trialBalance } from "@/lib/services/analytics/finance";
+import { resetDatabase } from "../helpers/db";
+
+const bal = async (code: string) => ((await accountBalances(db(), { to: "2099-12-31", codes: [code] }))[0]?.netSen ?? 0) / 100;
+
+let userId: string;
+let supplierId: string;
+let freightId: string;
+let warehouseId: string;
+let bankAccountId: string;
+let vA: string;
+let vB: string;
+
+beforeAll(async () => {
+  await resetDatabase();
+  const [u] = await db().insert(schema.users).values({ email: "buyer@example.com", name: "Buyer", role: "super_admin", passwordHash: "x" }).returning();
+  userId = u.id;
+  const [s] = await db().insert(schema.suppliers).values({ code: "SUP1", name: "Atelier Batik Sdn Bhd", paymentTermsDays: 30 }).returning();
+  supplierId = s.id;
+  const [f] = await db().insert(schema.suppliers).values({ code: "FWD1", name: "Freight Forwarder" }).returning();
+  freightId = f.id;
+  const [p] = await db().insert(schema.products).values({ title: "Kebaya Sulam", source: "erp", defaultSupplierId: supplierId }).returning();
+  const [a] = await db().insert(schema.variants).values({ productId: p.id, title: "Ivory / S", color: "Ivory", size: "S", price: "289.00", weightGrams: 400 }).returning();
+  const [b] = await db().insert(schema.variants).values({ productId: p.id, title: "Ivory / M", color: "Ivory", size: "M", price: "289.00", weightGrams: 600 }).returning();
+  vA = a.id;
+  vB = b.id;
+  const [wh] = await db().select().from(schema.warehouses).where(eq(schema.warehouses.code, "ERP-MAIN"));
+  warehouseId = wh.id;
+  const [bank] = await db().select().from(schema.bankAccounts).limit(1);
+  bankAccountId = bank.id;
+});
+afterAll(closeDb);
+
+describe("Landed cost allocation", () => {
+  it("splits charges to the sen by value, quantity and weight", () => {
+    const lines = [
+      { quantity: 10, unitCostMyr: 100, weightGrams: 400 },
+      { quantity: 5, unitCostMyr: 100, weightGrams: 600 },
+    ];
+    expect(allocateCharges(lines, [{ amount: 150, allocationMethod: "value" }])).toEqual([10000, 5000]);
+    expect(allocateCharges(lines, [{ amount: 100, allocationMethod: "quantity" }])).toEqual([6667, 3333]);
+    expect(allocateCharges(lines, [{ amount: 70, allocationMethod: "weight" }])).toEqual([4000, 3000]);
+  });
+});
+
+describe("Purchase to pay", () => {
+  let poId: string;
+  let grnId: string;
+
+  it("converts an approved requisition into a draft PO for the product's supplier", async () => {
+    const r = await createRequisition(userId, { lines: [{ variantId: vA, quantity: 3, estimatedUnitCost: 95 }] });
+    await setRequisitionStatus(r.id, userId, "submit");
+    await setRequisitionStatus(r.id, userId, "approve");
+    const pos = await convertRequisition(r.id, userId);
+    expect(pos).toHaveLength(1);
+  });
+
+  it("receives stock with landed costs: weighted-average cost, stock, ledger", async () => {
+    const po = await createPurchaseOrder(userId, {
+      supplierId,
+      orderDate: "2026-12-01",
+      expectedDate: "2026-12-10",
+      lines: [
+        { variantId: vA, quantity: 10, unitCost: 100 },
+        { variantId: vB, quantity: 5, unitCost: 100 },
+      ],
+    });
+    poId = po.id;
+    await expect(createGoodsReceipt(userId, { purchaseOrderId: poId, warehouseId, receivedDate: "2026-12-08", lines: [], charges: [] })).rejects.toThrow(/at least one line/);
+    await setPurchaseOrderStatus(poId, userId, "approve");
+    const lines = await db().select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, poId));
+    const grn = await createGoodsReceipt(userId, {
+      purchaseOrderId: poId,
+      warehouseId,
+      receivedDate: "2026-12-08",
+      lines: lines.map((l) => ({ purchaseOrderLineId: l.id, quantity: l.quantity })),
+      charges: [
+        { chargeType: "shipping", amount: 150, allocationMethod: "value", supplierId: freightId },
+        { chargeType: "import_duty", amount: 75, allocationMethod: "quantity" },
+      ],
+    });
+    grnId = grn.id;
+    const res = await postGoodsReceipt(grn.id, userId);
+    expect(res.inventoryValue).toBe(1725); // 1,500 goods + 225 landed
+    const [a] = await db().select().from(schema.variants).where(eq(schema.variants.id, vA));
+    expect(Number(a.avgCost)).toBeCloseTo(115, 4); // 100 + 10 freight + 5 duty
+    const [lvl] = await db().select().from(schema.stockLevels).where(eq(schema.stockLevels.variantId, vA));
+    expect(lvl.onHand).toBe(10);
+    expect(await bal("1200")).toBe(1725);
+    expect(await bal("2100")).toBe(-1725);
+    const [po2] = await db().select().from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, poId));
+    expect(po2.status).toBe("received");
+    await expect(postGoodsReceipt(grn.id, userId)).rejects.toThrow(/already posted/);
+  });
+
+  it("supplier invoices clear goods-received-not-invoiced into payables; payments settle them", async () => {
+    const goods = await invoiceLinesFromReceipt(grnId);
+    const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "INV-778", goodsReceiptId: grnId, invoiceDate: "2026-12-09", lines: goods });
+    await postSupplierInvoice(inv.id, userId);
+    const freight = await createSupplierInvoice(userId, {
+      supplierId: freightId,
+      supplierInvoiceNo: "F-1",
+      invoiceDate: "2026-12-09",
+      lines: [
+        { description: "Freight", accountCode: "2100", quantity: 1, unitPrice: 150 },
+        { description: "Duty", accountCode: "2100", quantity: 1, unitPrice: 75 },
+      ],
+    });
+    await postSupplierInvoice(freight.id, userId);
+    expect(await bal("2100")).toBe(0);
+    expect(await bal("2000")).toBe(-1725);
+    expect((await payablesAgeing()).reduce((a, r) => a + r.total, 0)).toBe(1725);
+    await expect(createSupplierPayment(userId, { supplierId, paymentDate: "2026-12-20", bankAccountId, amount: 2000, allocations: [{ supplierInvoiceId: inv.id, amount: 2000 }] })).rejects.toThrow(/outstanding/);
+    await createSupplierPayment(userId, { supplierId, paymentDate: "2026-12-20", bankAccountId, amount: 1500, reference: "IBG 123", allocations: [{ supplierInvoiceId: inv.id, amount: 1500 }] });
+    const [paid] = await db().select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, inv.id));
+    expect(paid.status).toBe("paid");
+    expect(await bal("2000")).toBe(-225);
+    expect(await bal("1010")).toBe(-1500);
+    const [perf] = await supplierPerformance(supplierId);
+    expect(perf).toMatchObject({ spend: 1500, fillRate: 1, onTimeRate: 1, avgLeadDays: 7 });
+  });
+
+  it("stock adjustments post shrinkage at average cost", async () => {
+    const adj = await createAdjustment(userId, { warehouseId, reason: "write_off", lines: [{ variantId: vA, quantity: 1 }] });
+    await postAdjustment(adj.id, userId);
+    expect(await bal("5010")).toBe(115);
+    expect(await bal("1200")).toBe(1610);
+  });
+});
+
+describe("Accounting operations", () => {
+  it("expenses post to their category account and can be voided", async () => {
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Advertising"));
+    const e = await createExpense(userId, { expenseDate: "2026-12-12", categoryId: cat.id, description: "Meta ads", amount: 300, paymentMethod: "bank", bankAccountId });
+    expect(await bal("6000")).toBe(300);
+    const pl = await profitAndLoss({ start: "2026-12-01", end: "2026-12-31" });
+    expect(pl.totalMarketing).toBe(300);
+    await voidExpense(e.id, userId, "Duplicate");
+    expect(await bal("6000")).toBe(0);
+    await createExpense(userId, { expenseDate: "2026-12-12", categoryId: cat.id, description: "Meta ads", amount: 300, paymentMethod: "bank", bankAccountId });
+  });
+
+  it("manual journals must balance", async () => {
+    await expect(createManualJournal(userId, { date: "2026-12-01", description: "Bad", lines: [{ accountCode: "3000", credit: 10 }, { accountCode: "1010", debit: 9 }] })).rejects.toThrow(/must equal/);
+    await createManualJournal(userId, { date: "2026-12-01", description: "Capital injection", lines: [{ accountCode: "1010", debit: 5000 }, { accountCode: "3000", credit: 5000 }] });
+    expect(await bal("3000")).toBe(-5000);
+  });
+
+  it("imports a bank statement without duplicates and reconciles it", async () => {
+    expect(parseDate("09/12/2026", "DD/MM/YYYY")).toBe("2026-12-09");
+    expect(parseDate("9 Dec 2026", "DD MMM YYYY")).toBe("2026-12-09");
+    expect(parseDate("31/02/2026", "DD/MM/YYYY")).toBeNull();
+    expect(parseAmount("(1,500.00)")).toBe(-1500);
+    expect(parseAmount("1,500.00 DR")).toBe(-1500);
+    const csv = "Date,Description,Debit,Credit,Balance\n01/12/2026,CAPITAL,,5000.00,5000.00\n12/12/2026,FACEBOOK ADS,300.00,,4700.00\n20/12/2026,IBG ATELIER,1500.00,,3200.00\n21/12/2026,SERVICE CHARGE,1.00,,3199.00\n";
+    const mapping = { date: "Date", description: "Description", moneyIn: "Credit", moneyOut: "Debit", balance: "Balance", dateFormat: "DD/MM/YYYY" as const };
+    const first = await importBankStatement(userId, bankAccountId, csv, mapping);
+    expect(first).toMatchObject({ imported: 4, duplicates: 0 });
+    const again = await importBankStatement(userId, bankAccountId, csv, mapping);
+    expect(again).toMatchObject({ imported: 0, duplicates: 4 });
+
+    const suggestions = await reconciliationSuggestions(bankAccountId);
+    expect(suggestions.size).toBe(3);
+    for (const [statementId, cands] of suggestions) await matchStatementLine(userId, statementId, cands[0].journal_line_id);
+    const [charge] = await db().select().from(schema.bankStatementLines).where(eq(schema.bankStatementLines.description, "SERVICE CHARGE"));
+    await bookStatementLine(userId, charge.id, { description: "Bank charge", lines: [{ accountCode: "6800", amount: -1 }] });
+    const sum = await reconciliationSummary(bankAccountId, "2026-12-31");
+    expect(sum).toMatchObject({ ledgerBalance: 3199, statementBalance: 3199, unmatchedStatementLines: 0, unmatchedLedgerLines: 0 });
+  });
+
+  it("the ledger stays balanced", async () => {
+    expect((await trialBalance("2099-12-31")).balanced).toBe(true);
+  });
+});

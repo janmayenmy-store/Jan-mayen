@@ -1,0 +1,680 @@
+/**
+ * Purchasing: requisitions → purchase orders → goods receipts (with landed costs) → supplier invoices → payments.
+ *
+ * Ledger postings
+ *   Goods receipt:     Dr 1200 Inventory (goods + landed charges)  /  Cr 2100 Goods received not invoiced
+ *   Supplier invoice:  Dr each line's account (2100 for stock, expense accounts for services) incl. tax
+ *                      Cr 2000 Accounts payable
+ *   Supplier payment:  Dr 2000 Accounts payable  /  Cr the bank account paid from
+ * Purchase tax (SST) is not recoverable in Malaysia, so it is added to the cost of each invoice line.
+ *
+ * Landed cost: each charge on a goods receipt (freight, duty, packaging, insurance, clearance, other) is
+ * split across the receipt's lines by value, quantity or weight, to the sen, and added to the unit cost
+ * that feeds the weighted-average cost of each variant.
+ *
+ * Shopify locations: receipts into a Shopify location need Settings → Inventory → "push" mode (the
+ * receipt is pushed to Shopify), or are posted as "cost only" in mirror mode: cost, average cost and the
+ * ledger are updated, and the quantity arrives when the stock is received in Shopify and synced.
+ */
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { db, schema, type Tx } from "@/lib/db";
+import { ACC } from "@/lib/db/seed-data";
+import { DomainError } from "@/lib/errors";
+import { addDays, localDate } from "@/lib/dates";
+import { allocateSen, fromSen, toSen } from "@/lib/money";
+import { nextNumber } from "@/lib/sequences";
+import { getSettings } from "@/lib/settings";
+import { audit } from "@/lib/audit";
+import { addLayer, recordMovement, totalOnHand } from "./inventory";
+import { pushPending } from "./inventory-ops";
+import { postEntry, reverseEntry } from "./ledger";
+
+export class PurchasingError extends DomainError {}
+
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
+
+/* ───────────────────────────── Requisitions ───────────────────────────── */
+
+export type RequisitionInput = {
+  neededBy?: string | null;
+  note?: string | null;
+  lines: { variantId: string; quantity: number; supplierId?: string | null; estimatedUnitCost?: number | null; note?: string | null }[];
+};
+
+export async function createRequisition(userId: string, input: RequisitionInput) {
+  if (!input.lines.length) throw new PurchasingError("Add at least one item");
+  if (input.lines.some((l) => !Number.isInteger(l.quantity) || l.quantity <= 0)) throw new PurchasingError("Quantities must be positive whole numbers");
+  return db().transaction(async (tx) => {
+    const requisitionNo = await nextNumber(tx, "PR");
+    const [r] = await tx.insert(schema.purchaseRequisitions).values({ requisitionNo, neededBy: input.neededBy || null, note: input.note, requestedBy: userId }).returning();
+    await tx.insert(schema.purchaseRequisitionLines).values(
+      input.lines.map((l) => ({
+        requisitionId: r.id,
+        variantId: l.variantId,
+        quantity: l.quantity,
+        supplierId: l.supplierId || null,
+        estimatedUnitCost: l.estimatedUnitCost == null ? null : l.estimatedUnitCost.toFixed(4),
+        note: l.note,
+      })),
+    );
+    await audit({ userId, action: "purchasing.requisition.create", entityType: "purchase_requisition", entityId: r.id, summary: requisitionNo }, tx);
+    return r;
+  });
+}
+
+async function lockRequisition(tx: Tx, id: string) {
+  const [r] = await tx.select().from(schema.purchaseRequisitions).where(eq(schema.purchaseRequisitions.id, id)).for("update").limit(1);
+  if (!r) throw new PurchasingError("Requisition not found");
+  return r;
+}
+
+export async function setRequisitionStatus(id: string, userId: string, action: "submit" | "approve" | "reject") {
+  return db().transaction(async (tx) => {
+    const r = await lockRequisition(tx, id);
+    const allowed: Record<typeof action, string[]> = { submit: ["draft"], approve: ["submitted", "draft"], reject: ["submitted"] };
+    if (!allowed[action].includes(r.status)) throw new PurchasingError(`A ${r.status} requisition cannot be ${action === "submit" ? "submitted" : action + "d"}`);
+    const status = action === "submit" ? "submitted" : action === "approve" ? "approved" : "rejected";
+    const [u] = await tx
+      .update(schema.purchaseRequisitions)
+      .set({ status, ...(action === "approve" ? { approvedBy: userId, approvedAt: new Date() } : {}), updatedAt: new Date() })
+      .where(eq(schema.purchaseRequisitions.id, id))
+      .returning();
+    await audit({ userId, action: `purchasing.requisition.${action}`, entityType: "purchase_requisition", entityId: id, summary: r.requisitionNo }, tx);
+    return u;
+  });
+}
+
+/** Converts an approved requisition into draft purchase orders, one per supplier. */
+export async function convertRequisition(id: string, userId: string) {
+  return db().transaction(async (tx) => {
+    const r = await lockRequisition(tx, id);
+    if (r.status !== "approved") throw new PurchasingError("Only approved requisitions can be converted to purchase orders");
+    const lines = await tx
+      .select({
+        line: schema.purchaseRequisitionLines,
+        preferred: schema.variants.preferredSupplierId,
+        productSupplier: schema.products.defaultSupplierId,
+        avgCost: schema.variants.avgCost,
+        shopifyCost: schema.variants.shopifyUnitCost,
+      })
+      .from(schema.purchaseRequisitionLines)
+      .innerJoin(schema.variants, eq(schema.variants.id, schema.purchaseRequisitionLines.variantId))
+      .innerJoin(schema.products, eq(schema.products.id, schema.variants.productId))
+      .where(eq(schema.purchaseRequisitionLines.requisitionId, id));
+    const bySupplier = new Map<string, typeof lines>();
+    for (const l of lines) {
+      const supplierId = l.line.supplierId ?? l.preferred ?? l.productSupplier;
+      if (!supplierId) throw new PurchasingError("Every line needs a supplier (on the line, the variant or the product) before converting");
+      bySupplier.set(supplierId, [...(bySupplier.get(supplierId) ?? []), l]);
+    }
+    const created: string[] = [];
+    for (const [supplierId, ls] of bySupplier) {
+      const poNo = await nextNumber(tx, "PO");
+      const [po] = await tx
+        .insert(schema.purchaseOrders)
+        .values({ poNo, supplierId, requisitionId: id, orderDate: localDate(), expectedDate: r.neededBy, createdBy: userId })
+        .returning();
+      await tx.insert(schema.purchaseOrderLines).values(
+        ls.map((l) => ({
+          purchaseOrderId: po.id,
+          variantId: l.line.variantId,
+          quantity: l.line.quantity,
+          // The buyer confirms prices on the draft PO; the estimate (or last known cost) is only a starting point.
+          unitCost: l.line.estimatedUnitCost ?? l.avgCost ?? l.shopifyCost ?? "0",
+          description: l.line.note,
+        })),
+      );
+      created.push(po.poNo);
+    }
+    await tx.update(schema.purchaseRequisitions).set({ status: "converted", updatedAt: new Date() }).where(eq(schema.purchaseRequisitions.id, id));
+    await audit({ userId, action: "purchasing.requisition.convert", entityType: "purchase_requisition", entityId: id, summary: `${r.requisitionNo} → ${created.join(", ")}` }, tx);
+    return created;
+  });
+}
+
+/* ───────────────────────────── Purchase orders ───────────────────────────── */
+
+export type PurchaseOrderInput = {
+  supplierId: string;
+  orderDate: string;
+  expectedDate?: string | null;
+  currency?: string;
+  exchangeRate?: number;
+  note?: string | null;
+  lines: { variantId: string; quantity: number; unitCost: number; description?: string | null }[];
+};
+
+function validatePoInput(input: PurchaseOrderInput) {
+  if (!input.lines.length) throw new PurchasingError("Add at least one item");
+  for (const l of input.lines) {
+    if (!Number.isInteger(l.quantity) || l.quantity <= 0) throw new PurchasingError("Quantities must be positive whole numbers");
+    if (!(l.unitCost >= 0)) throw new PurchasingError("Unit cost cannot be negative");
+  }
+  const rate = input.exchangeRate ?? 1;
+  if ((input.currency ?? "MYR") === "MYR" && rate !== 1) throw new PurchasingError("The exchange rate for MYR orders must be 1");
+  if (!(rate > 0)) throw new PurchasingError("Enter the exchange rate to MYR");
+}
+
+export async function createPurchaseOrder(userId: string, input: PurchaseOrderInput) {
+  validatePoInput(input);
+  return db().transaction(async (tx) => {
+    const poNo = await nextNumber(tx, "PO");
+    const [po] = await tx
+      .insert(schema.purchaseOrders)
+      .values({
+        poNo,
+        supplierId: input.supplierId,
+        orderDate: input.orderDate,
+        expectedDate: input.expectedDate || null,
+        currency: input.currency ?? "MYR",
+        exchangeRate: String(input.exchangeRate ?? 1),
+        note: input.note,
+        createdBy: userId,
+      })
+      .returning();
+    await tx.insert(schema.purchaseOrderLines).values(input.lines.map((l) => ({ purchaseOrderId: po.id, variantId: l.variantId, quantity: l.quantity, unitCost: l.unitCost.toFixed(4), description: l.description })));
+    await audit({ userId, action: "purchasing.po.create", entityType: "purchase_order", entityId: po.id, summary: poNo }, tx);
+    return po;
+  });
+}
+
+export async function updatePurchaseOrder(id: string, userId: string, input: PurchaseOrderInput) {
+  validatePoInput(input);
+  return db().transaction(async (tx) => {
+    const [po] = await tx.select().from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, id)).for("update").limit(1);
+    if (!po) throw new PurchasingError("Purchase order not found");
+    if (po.status !== "draft") throw new PurchasingError("Only draft purchase orders can be edited");
+    await tx
+      .update(schema.purchaseOrders)
+      .set({ supplierId: input.supplierId, orderDate: input.orderDate, expectedDate: input.expectedDate || null, currency: input.currency ?? "MYR", exchangeRate: String(input.exchangeRate ?? 1), note: input.note, updatedAt: new Date() })
+      .where(eq(schema.purchaseOrders.id, id));
+    await tx.delete(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
+    await tx.insert(schema.purchaseOrderLines).values(input.lines.map((l) => ({ purchaseOrderId: id, variantId: l.variantId, quantity: l.quantity, unitCost: l.unitCost.toFixed(4), description: l.description })));
+    await audit({ userId, action: "purchasing.po.update", entityType: "purchase_order", entityId: id, summary: po.poNo }, tx);
+  });
+}
+
+export async function setPurchaseOrderStatus(id: string, userId: string, action: "approve" | "send" | "cancel" | "close") {
+  return db().transaction(async (tx) => {
+    const [po] = await tx.select().from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, id)).for("update").limit(1);
+    if (!po) throw new PurchasingError("Purchase order not found");
+    const lines = await tx.select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
+    const received = lines.reduce((a, l) => a + l.quantityReceived, 0);
+    let status: typeof po.status;
+    switch (action) {
+      case "approve":
+        if (po.status !== "draft") throw new PurchasingError("Only draft purchase orders can be approved");
+        if (lines.some((l) => Number(l.unitCost) <= 0)) throw new PurchasingError("Confirm a unit cost for every line before approving");
+        status = "approved";
+        break;
+      case "send":
+        if (po.status !== "approved") throw new PurchasingError("Approve the purchase order before marking it as sent");
+        status = "sent";
+        break;
+      case "cancel":
+        if (received > 0) throw new PurchasingError("Stock has been received on this order; close it instead of cancelling");
+        if (["closed", "cancelled"].includes(po.status)) throw new PurchasingError("This purchase order is already closed");
+        status = "cancelled";
+        break;
+      case "close":
+        if (!["partially_received", "received", "sent", "approved"].includes(po.status)) throw new PurchasingError("Only open purchase orders can be closed");
+        status = "closed";
+        break;
+    }
+    await tx
+      .update(schema.purchaseOrders)
+      .set({ status, ...(action === "approve" ? { approvedBy: userId, approvedAt: new Date() } : {}), updatedAt: new Date() })
+      .where(eq(schema.purchaseOrders.id, id));
+    await audit({ userId, action: `purchasing.po.${action}`, entityType: "purchase_order", entityId: id, summary: po.poNo }, tx);
+    return status;
+  });
+}
+
+/* ───────────────────────────── Goods receipts ───────────────────────────── */
+
+export type ChargeInput = {
+  chargeType: "shipping" | "import_duty" | "packaging" | "insurance" | "customs_clearance" | "other";
+  description?: string | null;
+  amount: number;
+  allocationMethod: "value" | "quantity" | "weight";
+  supplierId?: string | null;
+};
+
+export type GoodsReceiptInput = {
+  purchaseOrderId: string;
+  warehouseId: string;
+  receivedDate: string;
+  note?: string | null;
+  lines: { purchaseOrderLineId: string; quantity: number }[];
+  charges: ChargeInput[];
+};
+
+export async function createGoodsReceipt(userId: string, input: GoodsReceiptInput) {
+  const lines = input.lines.filter((l) => l.quantity !== 0);
+  if (!lines.length) throw new PurchasingError("Enter the quantity received for at least one line");
+  if (lines.some((l) => !Number.isInteger(l.quantity) || l.quantity < 0)) throw new PurchasingError("Quantities must be positive whole numbers");
+  if (input.charges.some((c) => !(c.amount > 0))) throw new PurchasingError("Landed charges must be positive amounts");
+  return db().transaction(async (tx) => {
+    const [po] = await tx.select().from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, input.purchaseOrderId)).limit(1);
+    if (!po) throw new PurchasingError("Purchase order not found");
+    if (!["approved", "sent", "partially_received"].includes(po.status)) throw new PurchasingError("Stock can only be received on approved, open purchase orders");
+    const poLines = await tx.select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, po.id));
+    const byId = new Map(poLines.map((l) => [l.id, l]));
+    const rate = Number(po.exchangeRate);
+    const grnNo = await nextNumber(tx, "GRN");
+    const [grn] = await tx
+      .insert(schema.goodsReceipts)
+      .values({ grnNo, purchaseOrderId: po.id, warehouseId: input.warehouseId, receivedDate: input.receivedDate, note: input.note, receivedBy: userId })
+      .returning();
+    for (const l of lines) {
+      const pl = byId.get(l.purchaseOrderLineId);
+      if (!pl) throw new PurchasingError("A line does not belong to this purchase order");
+      await tx.insert(schema.goodsReceiptLines).values({
+        goodsReceiptId: grn.id,
+        purchaseOrderLineId: pl.id,
+        variantId: pl.variantId,
+        quantity: l.quantity,
+        unitCostMyr: round4(Number(pl.unitCost) * rate).toFixed(4),
+      });
+    }
+    if (input.charges.length) {
+      await tx.insert(schema.landedCostCharges).values(
+        input.charges.map((c) => ({ goodsReceiptId: grn.id, chargeType: c.chargeType, description: c.description, amount: c.amount.toFixed(2), allocationMethod: c.allocationMethod, supplierId: c.supplierId || null })),
+      );
+    }
+    await audit({ userId, action: "purchasing.grn.create", entityType: "goods_receipt", entityId: grn.id, summary: `${grnNo} for ${po.poNo}` }, tx);
+    return grn;
+  });
+}
+
+/** Splits every landed charge over the receipt lines; returns per-line totals in sen. */
+export function allocateCharges(
+  lines: { quantity: number; unitCostMyr: number; weightGrams: number | null }[],
+  charges: { amount: number; allocationMethod: "value" | "quantity" | "weight" }[],
+): number[] {
+  const totals = lines.map(() => 0);
+  for (const c of charges) {
+    let weights: number[];
+    if (c.allocationMethod === "quantity") weights = lines.map((l) => l.quantity);
+    else if (c.allocationMethod === "weight" && lines.every((l) => l.weightGrams && l.weightGrams > 0)) weights = lines.map((l) => l.quantity * (l.weightGrams ?? 0));
+    else if (c.allocationMethod === "weight") throw new PurchasingError("Weight allocation needs a weight on every variant received. Add weights or allocate by value or quantity.");
+    else weights = lines.map((l) => l.quantity * l.unitCostMyr);
+    allocateSen(toSen(c.amount), weights).forEach((s, i) => (totals[i] += s));
+  }
+  return totals;
+}
+
+export async function postGoodsReceipt(id: string, userId: string, opts: { costOnly?: boolean } = {}) {
+  const toPush: number[] = [];
+  const res = await db().transaction(async (tx) => {
+    const [grn] = await tx.select().from(schema.goodsReceipts).where(eq(schema.goodsReceipts.id, id)).for("update").limit(1);
+    if (!grn) throw new PurchasingError("Goods receipt not found");
+    if (grn.status !== "draft") throw new PurchasingError("This goods receipt is already posted");
+    const [po] = await tx.select().from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, grn.purchaseOrderId)).for("update").limit(1);
+    const [wh] = await tx.select().from(schema.warehouses).where(eq(schema.warehouses.id, grn.warehouseId)).limit(1);
+    if (!wh?.isActive) throw new PurchasingError("The receiving warehouse is missing or inactive");
+    let push = false;
+    let costOnly = false;
+    if (wh.type === "shopify_location") {
+      const { shopifyStockMode } = await getSettings("inventory", tx);
+      if (shopifyStockMode === "push") push = true;
+      else if (opts.costOnly) costOnly = true;
+      else
+        throw new PurchasingError(
+          `${wh.name} mirrors Shopify. Post this receipt as "cost only" (then receive the units in Shopify), receive into an ERP warehouse, or switch Settings → Inventory to push mode.`,
+        );
+    }
+    const lines = await tx
+      .select({ l: schema.goodsReceiptLines, weight: schema.variants.weightGrams, poLine: schema.purchaseOrderLines })
+      .from(schema.goodsReceiptLines)
+      .innerJoin(schema.variants, eq(schema.variants.id, schema.goodsReceiptLines.variantId))
+      .innerJoin(schema.purchaseOrderLines, eq(schema.purchaseOrderLines.id, schema.goodsReceiptLines.purchaseOrderLineId))
+      .where(eq(schema.goodsReceiptLines.goodsReceiptId, id));
+    for (const { l, poLine } of lines) {
+      if (poLine.quantityReceived + l.quantity > poLine.quantity) {
+        throw new PurchasingError(`Receiving ${l.quantity} would exceed the ordered quantity (${poLine.quantity}, already received ${poLine.quantityReceived}). Amend the PO first.`);
+      }
+    }
+    const charges = await tx.select().from(schema.landedCostCharges).where(eq(schema.landedCostCharges.goodsReceiptId, id));
+    const chargeSen = allocateCharges(
+      lines.map(({ l, weight }) => ({ quantity: l.quantity, unitCostMyr: Number(l.unitCostMyr), weightGrams: weight })),
+      charges.map((c) => ({ amount: Number(c.amount), allocationMethod: c.allocationMethod })),
+    );
+
+    let inventorySen = 0;
+    const when = new Date(`${grn.receivedDate}T12:00:00+08:00`);
+    for (let i = 0; i < lines.length; i++) {
+      const { l } = lines[i];
+      if (l.quantity <= 0) continue;
+      const goodsSen = Math.round(Number(l.unitCostMyr) * 100 * l.quantity);
+      const landedPerUnit = chargeSen[i] / 100 / l.quantity;
+      const unitLanded = round4(Number(l.unitCostMyr) + landedPerUnit);
+      inventorySen += goodsSen + chargeSen[i];
+      await tx.update(schema.goodsReceiptLines).set({ landedCostPerUnit: round4(landedPerUnit).toFixed(4) }).where(eq(schema.goodsReceiptLines.id, l.id));
+
+      // Weighted-average cost includes this receipt; FIFO layer for ageing.
+      const onHandBefore = Math.max(0, await totalOnHand(tx, l.variantId));
+      const [v] = await tx.select({ avg: schema.variants.avgCost, shop: schema.variants.shopifyUnitCost }).from(schema.variants).where(eq(schema.variants.id, l.variantId));
+      const base = v.avg != null ? Number(v.avg) : v.shop != null ? Number(v.shop) : unitLanded;
+      const newAvg = (onHandBefore * base + l.quantity * unitLanded) / (onHandBefore + l.quantity);
+      await tx.update(schema.variants).set({ avgCost: newAvg.toFixed(4), updatedAt: new Date() }).where(eq(schema.variants.id, l.variantId));
+      if (!costOnly) {
+        await addLayer(tx, { variantId: l.variantId, quantity: l.quantity, unitCost: unitLanded, receivedAt: when, sourceType: "grn", sourceId: grn.id });
+        const mv = await recordMovement(tx, {
+          variantId: l.variantId,
+          warehouseId: grn.warehouseId,
+          type: "purchase_receipt",
+          quantity: l.quantity,
+          unitCost: unitLanded,
+          date: when,
+          referenceType: "grn",
+          referenceId: grn.id,
+          referenceNo: grn.grnNo,
+          note: `Received on ${po.poNo}`,
+          userId,
+          pushPending: push,
+          idempotencyKey: `grn:${l.id}`,
+        });
+        if (mv && push) toPush.push(mv.id);
+      }
+      await tx
+        .update(schema.purchaseOrderLines)
+        .set({ quantityReceived: sql`${schema.purchaseOrderLines.quantityReceived} + ${l.quantity}` })
+        .where(eq(schema.purchaseOrderLines.id, l.purchaseOrderLineId));
+    }
+    if (inventorySen > 0) {
+      await postEntry(tx, {
+        date: grn.receivedDate,
+        description: `Goods received ${grn.grnNo} (${po.poNo})${costOnly ? " — cost only, units received in Shopify" : ""}`,
+        sourceType: "goods_receipt",
+        sourceId: grn.id,
+        lines: [
+          { account: ACC.inventory, debit: inventorySen },
+          { account: ACC.grni, credit: inventorySen, supplierId: po.supplierId },
+        ],
+        userId,
+      });
+    }
+    const after = await tx.select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, po.id));
+    const complete = after.every((x) => x.quantityReceived >= x.quantity);
+    await tx.update(schema.purchaseOrders).set({ status: complete ? "received" : "partially_received", updatedAt: new Date() }).where(eq(schema.purchaseOrders.id, po.id));
+    await tx
+      .update(schema.goodsReceipts)
+      .set({ status: "posted", postedAt: new Date(), note: costOnly ? [grn.note, "Cost only: units are received in Shopify"].filter(Boolean).join(" · ") : grn.note })
+      .where(eq(schema.goodsReceipts.id, id));
+    await audit({ userId, action: "purchasing.grn.post", entityType: "goods_receipt", entityId: id, summary: `${grn.grnNo} value RM ${fromSen(inventorySen)}${costOnly ? " (cost only)" : ""}` }, tx);
+    return { inventoryValue: inventorySen / 100, costOnly };
+  });
+  if (toPush.length) await pushPending(toPush);
+  return res;
+}
+
+export async function cancelGoodsReceipt(id: string, userId: string) {
+  return db().transaction(async (tx) => {
+    const [grn] = await tx.select().from(schema.goodsReceipts).where(eq(schema.goodsReceipts.id, id)).for("update").limit(1);
+    if (!grn) throw new PurchasingError("Goods receipt not found");
+    if (grn.status !== "draft") throw new PurchasingError("Posted receipts cannot be cancelled. Return the stock with a negative adjustment and a supplier credit note.");
+    await tx.update(schema.goodsReceipts).set({ status: "cancelled" }).where(eq(schema.goodsReceipts.id, id));
+    await audit({ userId, action: "purchasing.grn.cancel", entityType: "goods_receipt", entityId: id, summary: grn.grnNo }, tx);
+  });
+}
+
+/* ───────────────────────────── Supplier invoices ───────────────────────────── */
+
+export type SupplierInvoiceInput = {
+  supplierId: string;
+  supplierInvoiceNo: string;
+  purchaseOrderId?: string | null;
+  goodsReceiptId?: string | null;
+  invoiceDate: string;
+  dueDate?: string | null;
+  currency?: string;
+  exchangeRate?: number;
+  note?: string | null;
+  lines: { description: string; accountCode: string; quantity: number; unitPrice: number; taxAmount?: number; taxCode?: string | null }[];
+};
+
+/** Suggested invoice lines for a goods receipt: goods value per line against 2100 (GRNI). */
+export async function invoiceLinesFromReceipt(goodsReceiptId: string) {
+  const rows = await db()
+    .select({ l: schema.goodsReceiptLines, product: schema.products.title, variant: schema.variants.title, poLine: schema.purchaseOrderLines })
+    .from(schema.goodsReceiptLines)
+    .innerJoin(schema.variants, eq(schema.variants.id, schema.goodsReceiptLines.variantId))
+    .innerJoin(schema.products, eq(schema.products.id, schema.variants.productId))
+    .innerJoin(schema.purchaseOrderLines, eq(schema.purchaseOrderLines.id, schema.goodsReceiptLines.purchaseOrderLineId))
+    .where(eq(schema.goodsReceiptLines.goodsReceiptId, goodsReceiptId));
+  return rows.map((r) => ({ description: `${r.product} — ${r.variant}`, accountCode: ACC.grni, quantity: r.l.quantity, unitPrice: Number(r.poLine.unitCost), taxAmount: 0 }));
+}
+
+export async function createSupplierInvoice(userId: string, input: SupplierInvoiceInput) {
+  if (!input.lines.length) throw new PurchasingError("Add at least one line");
+  if (!input.supplierInvoiceNo.trim()) throw new PurchasingError("Enter the supplier's invoice number");
+  const rate = input.exchangeRate ?? 1;
+  if (!(rate > 0)) throw new PurchasingError("Enter the exchange rate to MYR");
+  return db().transaction(async (tx) => {
+    const [supplier] = await tx.select().from(schema.suppliers).where(eq(schema.suppliers.id, input.supplierId)).limit(1);
+    if (!supplier) throw new PurchasingError("Supplier not found");
+    const accountRows = await tx.select({ id: schema.accounts.id, code: schema.accounts.code, type: schema.accounts.type }).from(schema.accounts).where(inArray(schema.accounts.code, [...new Set(input.lines.map((l) => l.accountCode))]));
+    const accountByCode = new Map(accountRows.map((a) => [a.code, a]));
+    let subtotalSen = 0;
+    let taxSen = 0;
+    const lineValues = input.lines.map((l) => {
+      const acc = accountByCode.get(l.accountCode);
+      if (!acc) throw new PurchasingError(`Account ${l.accountCode} does not exist`);
+      if (["income", "equity"].includes(acc.type)) throw new PurchasingError(`Account ${l.accountCode} cannot be used on a supplier invoice`);
+      if (!(l.quantity > 0) || !(l.unitPrice >= 0)) throw new PurchasingError("Quantity must be positive and price cannot be negative");
+      const amountSen = Math.round(l.quantity * l.unitPrice * 100);
+      subtotalSen += amountSen;
+      taxSen += toSen(l.taxAmount ?? 0);
+      return { accountId: acc.id, description: l.description, quantity: String(l.quantity), unitPrice: l.unitPrice.toFixed(4), amount: fromSen(amountSen), taxCode: l.taxCode ?? null, taxSen: toSen(l.taxAmount ?? 0) };
+    });
+    const totalSen = subtotalSen + taxSen;
+    const internalNo = await nextNumber(tx, "SI");
+    const [inv] = await tx
+      .insert(schema.supplierInvoices)
+      .values({
+        internalNo,
+        supplierInvoiceNo: input.supplierInvoiceNo.trim(),
+        supplierId: input.supplierId,
+        purchaseOrderId: input.purchaseOrderId || null,
+        goodsReceiptId: input.goodsReceiptId || null,
+        invoiceDate: input.invoiceDate,
+        dueDate: input.dueDate || addDays(input.invoiceDate, supplier.paymentTermsDays),
+        currency: input.currency ?? supplier.currency,
+        exchangeRate: String(rate),
+        subtotal: fromSen(subtotalSen),
+        taxAmount: fromSen(taxSen),
+        total: fromSen(totalSen),
+        totalMyr: fromSen(Math.round(totalSen * rate)),
+        note: input.note,
+        createdBy: userId,
+      })
+      .returning();
+    await tx.insert(schema.supplierInvoiceLines).values(lineValues.map(({ taxSen: _t, ...v }) => ({ ...v, supplierInvoiceId: inv.id })));
+    await audit({ userId, action: "purchasing.invoice.create", entityType: "supplier_invoice", entityId: inv.id, summary: `${internalNo} (${input.supplierInvoiceNo})` }, tx);
+    return inv;
+  });
+}
+
+export async function postSupplierInvoice(id: string, userId: string) {
+  return db().transaction(async (tx) => {
+    const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, id)).for("update").limit(1);
+    if (!inv) throw new PurchasingError("Supplier invoice not found");
+    if (inv.status !== "draft") throw new PurchasingError("This invoice is already posted");
+    const lines = await tx
+      .select({ l: schema.supplierInvoiceLines, code: schema.accounts.code })
+      .from(schema.supplierInvoiceLines)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, schema.supplierInvoiceLines.accountId))
+      .where(eq(schema.supplierInvoiceLines.supplierInvoiceId, id));
+    const rate = Number(inv.exchangeRate);
+    const totalMyrSen = toSen(inv.totalMyr);
+    // Non-recoverable purchase tax is spread over the lines by amount; rounding is absorbed so debits = AP exactly.
+    const grossSen = lines.map((x) => toSen(x.l.amount));
+    const taxShare = allocateSen(toSen(inv.taxAmount), grossSen);
+    const myrParts = allocateSen(totalMyrSen, grossSen.map((g, i) => (g + taxShare[i]) * rate));
+    await postEntry(tx, {
+      date: inv.invoiceDate,
+      description: `Supplier invoice ${inv.supplierInvoiceNo} (${inv.internalNo})`,
+      sourceType: "supplier_invoice",
+      sourceId: inv.id,
+      lines: [
+        ...lines.map((x, i) => ({ account: x.code, debit: myrParts[i], description: x.l.description, supplierId: inv.supplierId, taxCode: x.l.taxCode })),
+        { account: ACC.payable, credit: totalMyrSen, supplierId: inv.supplierId },
+      ],
+      userId,
+    });
+    await tx.update(schema.supplierInvoices).set({ status: "posted", updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
+    await audit({ userId, action: "purchasing.invoice.post", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo} RM ${inv.totalMyr}` }, tx);
+  });
+}
+
+export async function voidSupplierInvoice(id: string, userId: string, reason: string) {
+  return db().transaction(async (tx) => {
+    const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, id)).for("update").limit(1);
+    if (!inv) throw new PurchasingError("Supplier invoice not found");
+    if (toSen(inv.amountPaidMyr) > 0) throw new PurchasingError("This invoice has payments allocated; it cannot be voided");
+    if (inv.status === "void") throw new PurchasingError("Already void");
+    if (inv.status !== "draft") {
+      const [je] = await tx
+        .select({ id: schema.journalEntries.id })
+        .from(schema.journalEntries)
+        .where(and(eq(schema.journalEntries.sourceType, "supplier_invoice"), eq(schema.journalEntries.sourceId, inv.id), eq(schema.journalEntries.sourceEvent, "main")))
+        .limit(1);
+      if (je) await reverseEntry(tx, je.id, localDate(), userId, reason || "Supplier invoice voided");
+    }
+    await tx.update(schema.supplierInvoices).set({ status: "void", note: [inv.note, `Void: ${reason}`].filter(Boolean).join(" · "), updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
+    await audit({ userId, action: "purchasing.invoice.void", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo}: ${reason}` }, tx);
+  });
+}
+
+/* ───────────────────────────── Supplier payments ───────────────────────────── */
+
+export type SupplierPaymentInput = {
+  supplierId: string;
+  paymentDate: string;
+  bankAccountId: string;
+  amount: number;
+  reference?: string | null;
+  note?: string | null;
+  allocations: { supplierInvoiceId: string; amount: number }[];
+};
+
+export async function createSupplierPayment(userId: string, input: SupplierPaymentInput) {
+  const amountSen = toSen(input.amount);
+  if (amountSen <= 0) throw new PurchasingError("Enter the amount paid");
+  const allocSen = input.allocations.reduce((a, x) => a + toSen(x.amount), 0);
+  if (allocSen > amountSen) throw new PurchasingError("Allocations exceed the payment amount");
+  return db().transaction(async (tx) => {
+    const [bank] = await tx
+      .select({ id: schema.bankAccounts.id, code: schema.accounts.code, name: schema.bankAccounts.name })
+      .from(schema.bankAccounts)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, schema.bankAccounts.accountId))
+      .where(eq(schema.bankAccounts.id, input.bankAccountId))
+      .limit(1);
+    if (!bank) throw new PurchasingError("Bank account not found");
+    for (const a of input.allocations) {
+      const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, a.supplierInvoiceId)).for("update").limit(1);
+      if (!inv || inv.supplierId !== input.supplierId) throw new PurchasingError("An allocated invoice does not belong to this supplier");
+      if (!["posted", "partially_paid"].includes(inv.status)) throw new PurchasingError(`Invoice ${inv.supplierInvoiceNo} is not open for payment`);
+      const outstanding = toSen(inv.totalMyr) - toSen(inv.amountPaidMyr);
+      if (toSen(a.amount) > outstanding) throw new PurchasingError(`RM ${a.amount.toFixed(2)} is more than the RM ${fromSen(outstanding)} outstanding on ${inv.supplierInvoiceNo}`);
+    }
+    const paymentNo = await nextNumber(tx, "PAY");
+    const [pay] = await tx
+      .insert(schema.supplierPayments)
+      .values({ paymentNo, supplierId: input.supplierId, paymentDate: input.paymentDate, bankAccountId: input.bankAccountId, amountMyr: fromSen(amountSen), reference: input.reference, note: input.note, createdBy: userId })
+      .returning();
+    for (const a of input.allocations.filter((x) => toSen(x.amount) > 0)) {
+      await tx.insert(schema.supplierPaymentAllocations).values({ paymentId: pay.id, supplierInvoiceId: a.supplierInvoiceId, amountMyr: fromSen(toSen(a.amount)) });
+      const [inv] = await tx
+        .update(schema.supplierInvoices)
+        .set({ amountPaidMyr: sql`${schema.supplierInvoices.amountPaidMyr} + ${fromSen(toSen(a.amount))}::numeric`, updatedAt: new Date() })
+        .where(eq(schema.supplierInvoices.id, a.supplierInvoiceId))
+        .returning();
+      const paid = toSen(inv.amountPaidMyr) >= toSen(inv.totalMyr);
+      await tx.update(schema.supplierInvoices).set({ status: paid ? "paid" : "partially_paid" }).where(eq(schema.supplierInvoices.id, inv.id));
+    }
+    await postEntry(tx, {
+      date: input.paymentDate,
+      description: `Supplier payment ${paymentNo}${input.reference ? ` (${input.reference})` : ""}`,
+      sourceType: "supplier_payment",
+      sourceId: pay.id,
+      lines: [
+        { account: ACC.payable, debit: amountSen, supplierId: input.supplierId },
+        { account: bank.code, credit: amountSen, supplierId: input.supplierId },
+      ],
+      userId,
+    });
+    await audit({ userId, action: "purchasing.payment.create", entityType: "supplier_payment", entityId: pay.id, summary: `${paymentNo} RM ${fromSen(amountSen)} from ${bank.name}` }, tx);
+    return pay;
+  });
+}
+
+/* ───────────────────────────── Supplier performance ───────────────────────────── */
+
+/**
+ * Per supplier: spend (posted invoices, MYR), open payables, purchase orders, fill rate (units received ÷
+ * ordered on closed/received orders), on-time rate (receipts on or before the PO's expected date) and
+ * average lead time (order date → first receipt).
+ */
+export async function supplierPerformance(supplierId?: string) {
+  const rows = (
+    await db().execute(sql`
+      WITH po AS (
+        SELECT p.*, (SELECT MIN(g.received_date) FROM goods_receipts g WHERE g.purchase_order_id = p.id AND g.status = 'posted') AS first_receipt
+        FROM purchase_orders p WHERE p.status <> 'cancelled' AND p.status <> 'draft'
+      ),
+      lines AS (
+        SELECT p.supplier_id, SUM(l.quantity) AS ordered, SUM(l.quantity_received) AS received
+        FROM purchase_order_lines l JOIN po p ON p.id = l.purchase_order_id
+        WHERE p.status IN ('received', 'closed')
+        GROUP BY p.supplier_id
+      )
+      SELECT s.id, s.code, s.name,
+             (SELECT COUNT(*) FROM po WHERE po.supplier_id = s.id)::int AS orders,
+             COALESCE((SELECT SUM(total_myr) FROM supplier_invoices i WHERE i.supplier_id = s.id AND i.status IN ('posted', 'partially_paid', 'paid')), 0) AS spend,
+             COALESCE((SELECT SUM(total_myr - amount_paid_myr) FROM supplier_invoices i WHERE i.supplier_id = s.id AND i.status IN ('posted', 'partially_paid')), 0) AS open_payables,
+             COALESCE((SELECT SUM(total_myr - amount_paid_myr) FROM supplier_invoices i WHERE i.supplier_id = s.id AND i.status IN ('posted', 'partially_paid') AND i.due_date < CURRENT_DATE), 0) AS overdue,
+             (SELECT AVG(first_receipt - order_date) FROM po WHERE po.supplier_id = s.id AND first_receipt IS NOT NULL) AS avg_lead_days,
+             (SELECT COUNT(*) FILTER (WHERE first_receipt <= expected_date)::float / NULLIF(COUNT(*) FILTER (WHERE first_receipt IS NOT NULL AND expected_date IS NOT NULL), 0)
+                FROM po WHERE po.supplier_id = s.id) AS on_time_rate,
+             (SELECT received::float / NULLIF(ordered, 0) FROM lines WHERE lines.supplier_id = s.id) AS fill_rate
+      FROM suppliers s
+      WHERE ${supplierId ? sql`s.id = ${supplierId}` : sql`true`}
+      ORDER BY spend DESC, s.name
+    `)
+  ).rows as Record<string, string | number | null>[];
+  return rows.map((r) => ({
+    id: r.id as string,
+    code: r.code as string,
+    name: r.name as string,
+    orders: Number(r.orders),
+    spend: Number(r.spend),
+    openPayables: Number(r.open_payables),
+    overdue: Number(r.overdue),
+    avgLeadDays: r.avg_lead_days === null ? null : Math.round(Number(r.avg_lead_days)),
+    onTimeRate: r.on_time_rate === null ? null : Number(r.on_time_rate),
+    fillRate: r.fill_rate === null ? null : Number(r.fill_rate),
+  }));
+}
+
+/** Accounts payable ageing by supplier (posted, unpaid invoices, MYR) as at today. */
+export async function payablesAgeing() {
+  const rows = (
+    await db().execute(sql`
+      SELECT s.id, s.name,
+             SUM(i.total_myr - i.amount_paid_myr) FILTER (WHERE i.due_date >= CURRENT_DATE) AS current,
+             SUM(i.total_myr - i.amount_paid_myr) FILTER (WHERE CURRENT_DATE - i.due_date BETWEEN 1 AND 30) AS d30,
+             SUM(i.total_myr - i.amount_paid_myr) FILTER (WHERE CURRENT_DATE - i.due_date BETWEEN 31 AND 60) AS d60,
+             SUM(i.total_myr - i.amount_paid_myr) FILTER (WHERE CURRENT_DATE - i.due_date BETWEEN 61 AND 90) AS d90,
+             SUM(i.total_myr - i.amount_paid_myr) FILTER (WHERE CURRENT_DATE - i.due_date > 90) AS over90,
+             SUM(i.total_myr - i.amount_paid_myr) AS total
+      FROM supplier_invoices i JOIN suppliers s ON s.id = i.supplier_id
+      WHERE i.status IN ('posted', 'partially_paid')
+      GROUP BY s.id, s.name HAVING SUM(i.total_myr - i.amount_paid_myr) > 0
+      ORDER BY total DESC
+    `)
+  ).rows as Record<string, string | null>[];
+  const n = (v: string | null) => (v === null ? 0 : Number(v));
+  return rows.map((r) => ({ supplierId: r.id as string, supplier: r.name as string, current: n(r.current), d30: n(r.d30), d60: n(r.d60), d90: n(r.d90), over90: n(r.over90), total: n(r.total) }));
+}

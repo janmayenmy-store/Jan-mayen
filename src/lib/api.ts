@@ -4,6 +4,9 @@ import { z, ZodError } from "zod";
 import { can, type Permission } from "@/lib/auth/rbac";
 import { clientInfo, getSessionUser, type SessionUser } from "@/lib/auth/session";
 import { logger } from "@/lib/logger";
+import { DomainError } from "@/lib/errors";
+import { ShopifyError } from "@/lib/integrations/shopify/client";
+import { BufferError } from "@/lib/integrations/buffer/client";
 
 export class HttpError extends Error {
   constructor(
@@ -76,6 +79,11 @@ export function route<BS extends z.ZodType | undefined = undefined, QS extends z
 export function errorResponse(err: unknown, req?: NextRequest) {
   if (err instanceof HttpError) {
     return NextResponse.json({ error: err.message, details: err.details }, { status: err.status });
+  }
+  if (err instanceof DomainError) return NextResponse.json({ error: err.message }, { status: 422 });
+  if (err instanceof ShopifyError || err instanceof BufferError) {
+    logger.warn("api.integration_error", { path: req?.nextUrl.pathname, error: err.message });
+    return NextResponse.json({ error: err.message }, { status: 502 });
   }
   if (err instanceof ZodError) {
     return NextResponse.json(

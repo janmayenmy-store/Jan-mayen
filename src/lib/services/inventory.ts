@@ -10,12 +10,13 @@
  *    and any remaining difference as a "shopify_sync" movement, so history adds up to Shopify's figure.
  *  - erp: stock that exists only in the ERP (back room, studio, consignment, …). Cannot go negative.
  */
+import { DomainError } from "@/lib/errors";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { schema, type DbOrTx, type Tx } from "@/lib/db";
 import type { MovementType } from "@/lib/db/schema";
 import { nextNumber } from "@/lib/sequences";
 
-export class InventoryError extends Error {}
+export class InventoryError extends DomainError {}
 
 export type MovementInput = {
   variantId: string;

@@ -11,6 +11,7 @@
  * These are MANAGEMENT accounts: they support decisions and reconciliation, and are not a substitute
  * for the statutory accounts prepared by the company's accountant.
  */
+import { DomainError } from "@/lib/errors";
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 import { schema, type DbOrTx, type Tx } from "@/lib/db";
 import { addDays, localDate } from "@/lib/dates";
@@ -18,7 +19,7 @@ import { fromSen, type Sen } from "@/lib/money";
 import { nextNumber } from "@/lib/sequences";
 import { getSettings } from "@/lib/settings";
 
-export class LedgerError extends Error {}
+export class LedgerError extends DomainError {}
 
 export type LedgerLine = {
   account: string; // account code
