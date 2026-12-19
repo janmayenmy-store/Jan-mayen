@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { closeDb, db, schema } from "@/lib/db";
 import { setShopifyClientOverride } from "@/lib/integrations/shopify/client";
 import { syncCustomers, syncInventory, syncOrders, syncProducts } from "@/lib/integrations/shopify/sync";
@@ -18,6 +18,31 @@ import { bestPostingTimes, followerGrowth, socialSummary, topPosts } from "@/lib
 import { refreshCustomerMetrics } from "@/lib/services/crm";
 import { generateReport } from "@/lib/services/reports/scheduled";
 import { toCsv, toPdf, toXlsx } from "@/lib/export";
+import { saveCredentials } from "@/lib/integrations/credentials";
+import { askAssistant, getConversation, type AssistantEvent } from "@/lib/services/assistant/assistant";
+import { toolsFor } from "@/lib/services/assistant/tools";
+
+/** Scripted stand-in for the Anthropic SDK: each request pops the next canned response and records the request. */
+const claude = vi.hoisted(() => ({ requests: [] as Record<string, unknown>[], responses: [] as Record<string, unknown>[] }));
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class {
+    beta = {
+      messages: {
+        stream: (params: Record<string, unknown>) => {
+          claude.requests.push(structuredClone(params));
+          const msg = claude.responses.shift();
+          if (!msg) throw new Error("no scripted response left");
+          return {
+            on: (event: string, cb: (d: string) => void) => {
+              if (event === "text") for (const b of msg.content as { type: string; text?: string }[]) if (b.type === "text") cb(b.text!);
+            },
+            finalMessage: async () => msg,
+          };
+        },
+      },
+    };
+  },
+}));
 
 let currentLevels = levels({ [ITEM_XS]: 5, [ITEM_S]: 3 }, "2026-12-11T00:00:00Z");
 let orders = [ORDER_1001, ORDER_1002];
@@ -269,3 +294,85 @@ describe("Reports and exports", () => {
     expect(csv).toContain(",-5");
   });
 });
+
+describe("AI business assistant", () => {
+  const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  let userId: string;
+
+  beforeAll(async () => {
+    const [u] = await db().insert(schema.users).values({ email: "analyst@example.com", name: "Analyst", passwordHash: "x", role: "marketing_manager" }).returning();
+    userId = u.id;
+    await saveCredentials("anthropic", { apiKey: "test-key" }, {}, null);
+  });
+
+  it("offers only the tools the role may use", () => {
+    const names = toolsFor("marketing_manager").map((t) => t.name);
+    expect(names).toContain("get_campaign_performance");
+    expect(names).not.toContain("get_financial_statement");
+    expect(toolsFor("director").map((t) => t.name)).toContain("get_financial_statement");
+  });
+
+  it("answers from tool results, hides financials the role may not see, and stores a replayable history", async () => {
+    claude.requests.length = 0;
+    claude.responses.push(
+      {
+        model: "claude-opus-5-5",
+        stop_reason: "tool_use",
+        usage,
+        content: [
+          { type: "thinking", thinking: "", signature: "sig-1" },
+          { type: "tool_use", id: "tu_1", name: "get_sales_summary", input: { start: "2026-12-01", end: "2026-12-31" } },
+          { type: "tool_use", id: "tu_2", name: "get_financial_statement", input: { statement: "profit_and_loss", start: "2026-12-01", end: "2026-12-31" } },
+        ],
+      },
+      { model: "claude-opus-5-5", stop_reason: "end_turn", usage, content: [{ type: "text", text: "Net sales in December 2026 were RM 100.00." }] },
+    );
+    const events: AssistantEvent[] = [];
+    const res = await askAssistant({ userId, role: "marketing_manager", message: "How were sales in December?" }, (e) => events.push(e));
+
+    expect(res.text).toBe("Net sales in December 2026 were RM 100.00.");
+    expect(events.at(-1)?.type).toBe("done");
+    // Request shape: adaptive thinking, server-side fallbacks, no forced tool choice.
+    const first = claude.requests[0] as { thinking: { type: string }; fallbacks: string; betas: string[]; tool_choice: { type: string }; tools: { name: string }[] };
+    expect(first.thinking.type).toBe("adaptive");
+    expect(first.fallbacks).toBe("default");
+    expect(first.betas).toContain("server-side-fallback-2026-07-01");
+    expect(first.tool_choice.type).toBe("auto");
+    expect(first.tools.map((t) => t.name)).not.toContain("get_financial_statement");
+
+    // Both tool results go back in one user message; the forbidden tool returns an error, not data.
+    const second = claude.requests[1] as { messages: { role: string; content: { type: string; tool_use_id?: string; content?: string; is_error?: boolean }[] }[] };
+    const results = second.messages.at(-1)!.content;
+    expect(results.map((r) => r.tool_use_id)).toEqual(["tu_1", "tu_2"]);
+    const summary = JSON.parse(results[0].content!);
+    expect(summary.period).toEqual({ start: "2026-12-01", end: "2026-12-31" });
+    expect(summary.data.current.netSales).toBe(100);
+    expect(summary.data.current.grossProfit).toBeUndefined(); // marketing role: no margin data
+    expect(summary.sources.length).toBeGreaterThan(0);
+    expect(results[1].is_error).toBe(true);
+
+    const conv = await getConversation(userId, res.conversationId);
+    expect(conv?.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect((conv?.messages[1].toolCalls as { name: string; ok: boolean }[]).map((t) => [t.name, t.ok])).toEqual([
+      ["get_sales_summary", true],
+      ["get_financial_statement", false],
+    ]);
+
+    // A follow-up replays the stored turn unchanged (thinking block and tool exchange included).
+    claude.requests.length = 0;
+    claude.responses.push({ model: "claude-opus-5-5", stop_reason: "end_turn", usage, content: [{ type: "text", text: "Yes." }] });
+    await askAssistant({ userId, role: "marketing_manager", conversationId: res.conversationId, message: "Is that all orders?" }, () => {});
+    const replay = (claude.requests[0] as { messages: { role: string; content: { type: string; signature?: string }[] }[] }).messages;
+    expect(replay.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
+    expect(replay[1].content[0]).toMatchObject({ type: "thinking", signature: "sig-1" });
+  });
+
+  it("keeps only the question when the model declines", async () => {
+    claude.responses.push({ model: "claude-opus-5-5", stop_reason: "refusal", usage, content: [{ type: "text", text: "partial" }] });
+    const res = await askAssistant({ userId, role: "marketing_manager", message: "Something declined" }, () => {});
+    expect(res.notice).toMatch(/declined/);
+    const conv = await getConversation(userId, res.conversationId);
+    expect(conv?.messages[1].text).not.toContain("partial");
+  });
+});
+

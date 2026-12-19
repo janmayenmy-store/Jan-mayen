@@ -3,7 +3,8 @@
  * migrated and truncated by tests/helpers/db.ts — never point this at production.
  */
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgresql://janmayen:devpassword@localhost:5432/janmayen_erp_test";
-process.env.APP_ENCRYPTION_KEY = process.env.APP_ENCRYPTION_KEY_TEST ?? "test-only-key-test-only-key-test-only-key-0123456789";
+// Base64 of a 32-byte key used only by tests.
+process.env.APP_ENCRYPTION_KEY = process.env.APP_ENCRYPTION_KEY_TEST ?? "dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTMyYnl0ZXM=";
 process.env.APP_URL = "https://erp.example.test";
 process.env.BUSINESS_TIMEZONE = "Asia/Kuala_Lumpur";
 process.env.LOG_LEVEL = "error";
