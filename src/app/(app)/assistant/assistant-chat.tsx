@@ -79,7 +79,9 @@ export function AssistantChat({ ready, initialConversations }: { ready: boolean;
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), [messages]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
 
   const open = useCallback(async (id: string) => {
     abortRef.current?.abort();

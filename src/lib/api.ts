@@ -123,3 +123,33 @@ export const zMoney = z.union([z.number(), z.string()]).transform((v, ctx) => {
   return Math.round(n * 100) / 100;
 });
 export const zUuid = z.string().uuid();
+
+export const zFormat = z.enum(["csv", "xlsx", "pdf"]);
+
+/**
+ * Download a report document (or a single table) as CSV, Excel or PDF. CSV holds one table: the sheet
+ * named by `sheetName`, else the first.
+ */
+export async function documentResponse(doc: import("@/lib/export").ReportDoc, format: z.infer<typeof zFormat>, fileBase: string, sheetName?: string) {
+  const { toCsv, toPdf, toXlsx } = await import("@/lib/export");
+  const base = fileBase.replace(/[^\w.\-]+/g, "_");
+  if (format === "pdf") return fileResponse(await toPdf(doc), `${base}.pdf`, "application/pdf");
+  if (format === "xlsx") return fileResponse(await toXlsx(doc), `${base}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  const sheet = (sheetName && doc.sheets.find((s) => s.name === sheetName)) || doc.sheets[0];
+  if (!sheet) throw badRequest("This report has no table to export as CSV");
+  return fileResponse(toCsv(sheet), `${base}${sheet === doc.sheets[0] ? "" : `-${sheet.name}`}.csv`, "text/csv; charset=utf-8");
+}
+
+/** Single-table export: the same data as the page, with the filters and period stated in the file. */
+export async function tableResponse(
+  sheet: import("@/lib/export").Sheet,
+  format: z.infer<typeof zFormat>,
+  opts: { title: string; fileBase: string; meta?: { label: string; value: string }[]; notes?: string[] },
+) {
+  const { localDate } = await import("@/lib/dates");
+  return documentResponse(
+    { title: opts.title, meta: [...(opts.meta ?? []), { label: "Generated", value: new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC" }], kpis: [], sheets: [sheet], notes: opts.notes ?? [] },
+    format,
+    `${opts.fileBase}-${localDate()}`,
+  );
+}

@@ -36,6 +36,7 @@ export function KpiCard({
     delta = (current - previous) / Math.abs(previous);
   }
   const flat = delta !== null && Math.abs(delta) < 0.005;
+  const fromZero = previous === 0 && !!current;
   const good = delta !== null && !flat && (delta > 0) === upIsGood;
   const Icon = delta === null || flat ? Minus : delta > 0 ? ArrowUpRight : ArrowDownRight;
   const body = (
@@ -49,11 +50,11 @@ export function KpiCard({
             {delta > 0 ? "+" : ""}
             {(delta * 100).toFixed(1)}%
           </span>
-        ) : previous === 0 && current ? (
+        ) : fromZero ? (
           <span className="text-mist">new vs zero</span>
         ) : null}
-        {(delta !== null || (previous === 0 && current)) && <span className="text-mist">{compareLabel}</span>}
-        {delta === null && !(previous === 0 && current) && hint && <span className="text-mist">{hint}</span>}
+        {(delta !== null || fromZero) && <span className="text-mist">{compareLabel}</span>}
+        {delta === null && !fromZero && hint && <span className="text-mist">{hint}</span>}
       </div>
       {delta !== null && hint && <div className="mt-0.5 text-[11px] text-mist">{hint}</div>}
       {trend && trend.length > 1 && (

@@ -26,11 +26,21 @@ async function lastAttempt(provider: string, resource: string) {
   return row?.at ?? null;
 }
 
+/** Heartbeat read by Settings → Sync and the manual-sync API to know whether the worker is running. */
+async function beat() {
+  const now = new Date();
+  await db()
+    .insert(schema.syncState)
+    .values({ provider: "system", resource: "worker", lastSuccessAt: now, lastAttemptAt: now })
+    .onConflictDoUpdate({ target: [schema.syncState.provider, schema.syncState.resource], set: { lastSuccessAt: now, lastAttemptAt: now } });
+}
+
 async function main() {
   const boss = createBoss("worker");
   await boss.start();
   await ensureQueues(boss);
   logger.info("worker.started", { tz: TZ });
+  await beat();
 
   // Schedules (cron in business time zone)
   await boss.schedule(QUEUES.schedulerTick, "*/5 * * * *", {}, { tz: TZ });
@@ -75,6 +85,7 @@ async function main() {
   });
 
   await boss.work(QUEUES.webhooks, async () => {
+    await beat();
     await processPendingWebhooks();
   });
 

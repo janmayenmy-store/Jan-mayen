@@ -22,7 +22,21 @@ export const PUT = route({ permission: "settings.view" }, async ({ params, req, 
   if (!can(user.role, "settings.manage") && !(key === "accounting" && can(user.role, "accounting.lock"))) {
     throw new HttpError(403, "You do not have permission to change settings");
   }
-  const saved = await saveSettings(key, { ...before, ...body }, user.id);
+  const saved = await saveSettings(key, { ...before, ...coerceLike(before as Record<string, unknown>, body ?? {}) }, user.id);
   await audit({ userId: user.id, action: `settings.${key}.update`, entityType: "settings", entityId: key, before, after: saved, ...client });
   return saved;
 });
+
+/** Form values arrive as strings or null; convert them to the type of the setting they replace. */
+function coerceLike(before: Record<string, unknown>, body: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(body)) {
+    if (!(k in before)) continue;
+    const prev = before[k];
+    if (v === null || v === undefined) out[k] = typeof prev === "string" ? "" : Array.isArray(prev) ? [] : prev;
+    else if (typeof prev === "number" && typeof v === "string") out[k] = Number(v);
+    else if (Array.isArray(prev) && Array.isArray(v) && typeof prev[0] === "number") out[k] = v.map(Number);
+    else out[k] = v;
+  }
+  return out;
+}

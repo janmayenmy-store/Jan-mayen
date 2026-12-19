@@ -12,7 +12,8 @@ const securityHeaders = [
       "default-src 'self'",
       "img-src 'self' data: https://cdn.shopify.com https://*.amazonaws.com https://www.gravatar.com",
       "style-src 'self' 'unsafe-inline'",
-      "script-src 'self' 'unsafe-inline'",
+      // React's development build needs eval for debugging; production builds never do.
+      process.env.NODE_ENV === "development" ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
       "font-src 'self' data:",
       "connect-src 'self'",
       "frame-ancestors 'none'",
