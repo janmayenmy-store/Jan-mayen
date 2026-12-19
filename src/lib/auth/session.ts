@@ -109,6 +109,4 @@ export async function requireUser(permission?: Permission): Promise<SessionUser>
   return user;
 }
 
-export async function purgeExpiredSessions() {
-  await db().delete(schema.sessions).where(sql`${schema.sessions.expiresAt} < now()`);
-}
+export { purgeExpiredSessions } from "./session-maintenance";

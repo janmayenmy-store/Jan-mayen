@@ -441,7 +441,7 @@ export const stockMovements = pgTable(
     referenceNo: text("reference_no"),
     note: text("note"),
     source: text("source").$type<"erp" | "shopify" | "system">().notNull().default("erp"),
-    shopifyPushStatus: text("shopify_push_status").$type<"not_applicable" | "pushed" | "failed">().notNull().default("not_applicable"),
+    shopifyPushStatus: text("shopify_push_status").$type<"not_applicable" | "pending" | "pushed" | "failed">().notNull().default("not_applicable"),
     idempotencyKey: text("idempotency_key"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -928,6 +928,9 @@ export const orderRefunds = pgTable(
     totalRefunded: money("total_refunded").notNull().default("0"),
     /** Refunded product value excluding tax (returns). */
     returnsAmount: money("returns_amount").notNull().default("0"),
+    /** Shipping refunded, excluding tax. */
+    shippingRefunded: money("shipping_refunded").notNull().default("0"),
+    taxRefunded: money("tax_refunded").notNull().default("0"),
     /** Cost of restocked units (reverses COGS). */
     cogsReversed: money("cogs_reversed").notNull().default("0"),
   },

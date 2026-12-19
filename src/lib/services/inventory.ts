@@ -1,0 +1,270 @@
+/**
+ * Inventory core. Every change to stock goes through recordMovement(), which
+ *  - writes an immutable stock_movements row (who, when, why, reference),
+ *  - updates the per-warehouse stock_levels row,
+ *  - maintains FIFO cost layers (for stock ageing) — valuation uses weighted-average cost,
+ *  - is idempotent when given an idempotency key (re-processing a webhook never double-counts).
+ *
+ * Warehouse types
+ *  - shopify_location: on-hand mirrors Shopify. The ERP records sales at fulfilment, returns on restock
+ *    and any remaining difference as a "shopify_sync" movement, so history adds up to Shopify's figure.
+ *  - erp: stock that exists only in the ERP (back room, studio, consignment, …). Cannot go negative.
+ */
+import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { schema, type DbOrTx, type Tx } from "@/lib/db";
+import type { MovementType } from "@/lib/db/schema";
+import { nextNumber } from "@/lib/sequences";
+
+export class InventoryError extends Error {}
+
+export type MovementInput = {
+  variantId: string;
+  warehouseId: string;
+  type: MovementType;
+  /** Signed change in on-hand units. */
+  quantity: number;
+  damagedDelta?: number;
+  unitCost?: number | null;
+  date?: Date;
+  referenceType?: string;
+  referenceId?: string;
+  referenceNo?: string;
+  note?: string;
+  source?: "erp" | "shopify" | "system";
+  idempotencyKey?: string;
+  userId?: string | null;
+  allowNegative?: boolean;
+  /** Set when the movement will be pushed to Shopify after commit. */
+  pushPending?: boolean;
+};
+
+export type MovementResult = { id: number; movementNo: string; onHandAfter: number } | null;
+
+async function lockLevel(tx: DbOrTx, variantId: string, warehouseId: string) {
+  await tx
+    .insert(schema.stockLevels)
+    .values({ variantId, warehouseId })
+    .onConflictDoNothing({ target: [schema.stockLevels.variantId, schema.stockLevels.warehouseId] });
+  const res = await tx.execute<{
+    on_hand: number;
+    available: number;
+    committed: number;
+    reserved: number;
+    damaged: number;
+  }>(sql`SELECT on_hand, available, committed, reserved, damaged FROM stock_levels WHERE variant_id = ${variantId} AND warehouse_id = ${warehouseId} FOR UPDATE`);
+  return res.rows[0];
+}
+
+export async function recordMovement(tx: Tx, m: MovementInput): Promise<MovementResult> {
+  if (!Number.isInteger(m.quantity) || !Number.isInteger(m.damagedDelta ?? 0)) throw new InventoryError("Quantities must be whole units");
+  if (m.quantity === 0 && !(m.damagedDelta ?? 0)) return null;
+  if (m.idempotencyKey) {
+    const [dup] = await tx
+      .select({ id: schema.stockMovements.id })
+      .from(schema.stockMovements)
+      .where(eq(schema.stockMovements.idempotencyKey, m.idempotencyKey))
+      .limit(1);
+    if (dup) return null;
+  }
+
+  const [wh] = await tx.select().from(schema.warehouses).where(eq(schema.warehouses.id, m.warehouseId)).limit(1);
+  if (!wh) throw new InventoryError("Warehouse not found");
+
+  const level = await lockLevel(tx, m.variantId, m.warehouseId);
+  const onHandAfter = level.on_hand + m.quantity;
+  const damagedAfter = level.damaged + (m.damagedDelta ?? 0);
+  const allowNegative = m.allowNegative ?? wh.type === "shopify_location";
+  if (!allowNegative && onHandAfter < 0) {
+    throw new InventoryError(`Insufficient stock in ${wh.name}: on hand ${level.on_hand}, change ${m.quantity}`);
+  }
+  if (damagedAfter < 0) throw new InventoryError(`Damaged quantity cannot go below zero in ${wh.name}`);
+  if (wh.type === "erp" && damagedAfter > Math.max(onHandAfter, 0)) throw new InventoryError("Damaged units cannot exceed units on hand");
+
+  // ERP warehouses derive "available"; Shopify locations keep Shopify's committed/reserved figures.
+  const availableAfter =
+    wh.type === "erp" ? onHandAfter - damagedAfter - level.reserved - level.committed : level.available + m.quantity - (m.damagedDelta ?? 0);
+
+  await tx
+    .update(schema.stockLevels)
+    .set({ onHand: onHandAfter, damaged: damagedAfter, available: availableAfter, updatedAt: new Date() })
+    .where(and(eq(schema.stockLevels.variantId, m.variantId), eq(schema.stockLevels.warehouseId, m.warehouseId)));
+
+  const movementNo = await nextNumber(tx, "MV", { pad: 6 });
+  const [row] = await tx
+    .insert(schema.stockMovements)
+    .values({
+      movementNo,
+      movementDate: m.date ?? new Date(),
+      variantId: m.variantId,
+      warehouseId: m.warehouseId,
+      movementType: m.type,
+      quantity: m.quantity,
+      damagedDelta: m.damagedDelta ?? 0,
+      unitCost: m.unitCost == null ? null : m.unitCost.toFixed(4),
+      onHandAfter,
+      referenceType: m.referenceType,
+      referenceId: m.referenceId,
+      referenceNo: m.referenceNo,
+      note: m.note,
+      source: m.source ?? "erp",
+      shopifyPushStatus: m.pushPending ? "pending" : "not_applicable", // becomes "pushed" or "failed" after the Shopify call
+      idempotencyKey: m.idempotencyKey,
+      createdBy: m.userId ?? null,
+    })
+    .returning({ id: schema.stockMovements.id });
+  return { id: row.id, movementNo, onHandAfter };
+}
+
+/* ───────────── Cost: weighted average + FIFO layers ───────────── */
+
+export async function totalOnHand(tx: DbOrTx, variantId: string): Promise<number> {
+  const res = await tx.execute<{ q: number }>(sql`SELECT COALESCE(SUM(on_hand),0)::int AS q FROM stock_levels WHERE variant_id = ${variantId}`);
+  return Number(res.rows[0]?.q ?? 0);
+}
+
+/** Current unit cost used for valuation and COGS: ERP average cost, else Shopify's unit cost. */
+export async function currentUnitCost(tx: DbOrTx, variantId: string): Promise<{ cost: number | null; source: "erp_avg_cost" | "shopify_unit_cost" | "missing" }> {
+  const [v] = await tx
+    .select({ avgCost: schema.variants.avgCost, shopifyUnitCost: schema.variants.shopifyUnitCost })
+    .from(schema.variants)
+    .where(eq(schema.variants.id, variantId))
+    .limit(1);
+  if (v?.avgCost != null) return { cost: Number(v.avgCost), source: "erp_avg_cost" };
+  if (v?.shopifyUnitCost != null) return { cost: Number(v.shopifyUnitCost), source: "shopify_unit_cost" };
+  return { cost: null, source: "missing" };
+}
+
+/**
+ * Receipt of stock at a known landed cost: updates the weighted-average cost and adds a FIFO layer.
+ * Call BEFORE recordMovement for the receipt so `onHandBefore` excludes the new units.
+ */
+export async function receiveCost(
+  tx: Tx,
+  input: { variantId: string; quantity: number; unitCost: number; receivedAt: Date; sourceType: string; sourceId?: string },
+) {
+  if (input.quantity <= 0) return;
+  const onHandBefore = Math.max(0, await totalOnHand(tx, input.variantId));
+  const { cost: oldCost } = await currentUnitCost(tx, input.variantId);
+  const base = oldCost ?? input.unitCost;
+  const newAvg = (onHandBefore * base + input.quantity * input.unitCost) / (onHandBefore + input.quantity);
+  await tx
+    .update(schema.variants)
+    .set({ avgCost: newAvg.toFixed(4), updatedAt: new Date() })
+    .where(eq(schema.variants.id, input.variantId));
+  await tx.insert(schema.costLayers).values({
+    variantId: input.variantId,
+    receivedAt: input.receivedAt,
+    quantityReceived: input.quantity,
+    quantityRemaining: input.quantity,
+    unitCost: input.unitCost.toFixed(4),
+    sourceType: input.sourceType,
+    sourceId: input.sourceId,
+  });
+}
+
+/** Adds a FIFO layer without changing average cost (opening stock, Shopify-side increases, returns). */
+export async function addLayer(tx: DbOrTx, input: { variantId: string; quantity: number; unitCost: number | null; receivedAt: Date; sourceType: string; sourceId?: string }) {
+  if (input.quantity <= 0) return;
+  await tx.insert(schema.costLayers).values({
+    variantId: input.variantId,
+    receivedAt: input.receivedAt,
+    quantityReceived: input.quantity,
+    quantityRemaining: input.quantity,
+    unitCost: (input.unitCost ?? 0).toFixed(4),
+    sourceType: input.sourceType,
+    sourceId: input.sourceId,
+  });
+}
+
+/** Consumes FIFO layers oldest-first (sales, write-offs, negative adjustments). */
+export async function consumeLayers(tx: DbOrTx, variantId: string, quantity: number) {
+  let remaining = quantity;
+  if (remaining <= 0) return;
+  const layers = await tx
+    .select({ id: schema.costLayers.id, q: schema.costLayers.quantityRemaining })
+    .from(schema.costLayers)
+    .where(and(eq(schema.costLayers.variantId, variantId), gt(schema.costLayers.quantityRemaining, 0)))
+    .orderBy(asc(schema.costLayers.receivedAt), asc(schema.costLayers.id));
+  for (const l of layers) {
+    if (remaining <= 0) break;
+    const take = Math.min(l.q, remaining);
+    await tx
+      .update(schema.costLayers)
+      .set({ quantityRemaining: l.q - take })
+      .where(eq(schema.costLayers.id, l.id));
+    remaining -= take;
+  }
+}
+
+/** Keeps FIFO layers in step with a signed on-hand change that has no specific receipt cost. */
+export async function syncLayersForDelta(tx: Tx, variantId: string, delta: number, when: Date, sourceType: string, sourceId?: string) {
+  if (delta > 0) {
+    const { cost } = await currentUnitCost(tx, variantId);
+    await addLayer(tx, { variantId, quantity: delta, unitCost: cost, receivedAt: when, sourceType, sourceId });
+  } else if (delta < 0) {
+    await consumeLayers(tx, variantId, -delta);
+  }
+}
+
+/* ───────────── Shopify mirror ───────────── */
+
+export type ShopifyQuantities = { available: number; onHand: number; committed: number; reserved: number; damaged: number; incoming: number };
+
+/**
+ * Applies an authoritative Shopify inventory level to a Shopify-location warehouse.
+ * Any on-hand difference not already explained by recorded sales/returns becomes a "shopify_sync"
+ * movement (or "opening" the first time the level is seen).
+ */
+export async function applyShopifyLevel(
+  tx: Tx,
+  input: { variantId: string; warehouseId: string; q: ShopifyQuantities; updatedAt: Date; inventoryItemId: string; locationId: string; firstSeenAt?: Date | null },
+) {
+  const [existing] = await tx
+    .select()
+    .from(schema.stockLevels)
+    .where(and(eq(schema.stockLevels.variantId, input.variantId), eq(schema.stockLevels.warehouseId, input.warehouseId)))
+    .limit(1);
+
+  if (existing?.shopifySyncedAt && existing.shopifySyncedAt.getTime() > input.updatedAt.getTime()) {
+    return { changed: false }; // an older snapshot arrived late; never overwrite newer data
+  }
+
+  const isFirst = !existing?.shopifySyncedAt;
+  const delta = input.q.onHand - (existing?.onHand ?? 0);
+  if (delta !== 0) {
+    await recordMovement(tx, {
+      variantId: input.variantId,
+      warehouseId: input.warehouseId,
+      type: isFirst ? "opening" : "shopify_sync",
+      quantity: delta,
+      date: input.updatedAt,
+      referenceType: "shopify",
+      referenceId: input.inventoryItemId,
+      note: isFirst ? "Opening quantity imported from Shopify" : `Shopify on-hand changed to ${input.q.onHand} (not explained by synced orders)`,
+      source: "shopify",
+      idempotencyKey: `shopify-level:${input.inventoryItemId}:${input.locationId}:${input.updatedAt.toISOString()}:${input.q.onHand}`,
+      allowNegative: true,
+    });
+    if (isFirst && delta > 0) {
+      const { cost } = await currentUnitCost(tx, input.variantId);
+      await addLayer(tx, { variantId: input.variantId, quantity: delta, unitCost: cost, receivedAt: input.firstSeenAt ?? input.updatedAt, sourceType: "opening" });
+    } else {
+      await syncLayersForDelta(tx, input.variantId, delta, input.updatedAt, "shopify_sync");
+    }
+  }
+
+  await tx
+    .update(schema.stockLevels)
+    .set({
+      onHand: input.q.onHand,
+      available: input.q.available,
+      committed: input.q.committed,
+      reserved: input.q.reserved,
+      damaged: Math.max(0, input.q.damaged),
+      incoming: input.q.incoming,
+      shopifySyncedAt: input.updatedAt,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(schema.stockLevels.variantId, input.variantId), eq(schema.stockLevels.warehouseId, input.warehouseId)));
+  return { changed: delta !== 0 };
+}

@@ -1,0 +1,2 @@
+ALTER TABLE "order_refunds" ADD COLUMN "shipping_refunded" numeric(14, 2) DEFAULT '0' NOT NULL;--> statement-breakpoint
+ALTER TABLE "order_refunds" ADD COLUMN "tax_refunded" numeric(14, 2) DEFAULT '0' NOT NULL;
