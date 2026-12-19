@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  AtSign, Boxes, ChevronsLeft, ChevronsRight, ClipboardList, Factory, FileBarChart, Landmark, LayoutDashboard, LogOut,
-  Megaphone, Settings, Shirt, ShoppingBag, Sparkles, TrendingUp, Users, X, type LucideIcon,
+  AtSign, Boxes, ChevronsLeft, ChevronsRight, ClipboardList, Factory, FileBarChart, IdCard, Landmark, LayoutDashboard, LogOut,
+  Megaphone, Settings, Shirt, ShoppingBag, Sparkles, TrendingUp, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn";
 import type { NavItem } from "@/lib/nav";
 
 const ICONS: Record<string, LucideIcon> = {
-  LayoutDashboard, TrendingUp, ShoppingBag, Shirt, Boxes, ClipboardList, Factory, Users, Megaphone, AtSign, Landmark, FileBarChart, Sparkles, Settings,
+  LayoutDashboard, TrendingUp, ShoppingBag, Shirt, Boxes, ClipboardList, Factory, Users, Megaphone, AtSign, Landmark, IdCard, FileBarChart, Sparkles, UserRound, Settings,
 };
 
 const initials = (name: string) =>

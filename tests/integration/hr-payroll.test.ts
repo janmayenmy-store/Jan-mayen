@@ -1,0 +1,258 @@
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { closeDb, db, schema } from "@/lib/db";
+import { saveSettings } from "@/lib/settings";
+import { accountBalances } from "@/lib/services/ledger";
+import {
+  addHolidays,
+  addLeaveAdjustment,
+  addRecurringItem,
+  createClaim,
+  createEmployee,
+  createLeaveRequest,
+  decideClaim,
+  decideLeave,
+  leaveBalances,
+  readEmployeePii,
+  updateEmployee,
+} from "@/lib/services/hr";
+import {
+  addManualLine,
+  approvalBlockers,
+  approveRun,
+  createRun,
+  importContributionTable,
+  recalculateRun,
+  recordRemittance,
+  recordSalaryPayment,
+  regenerateRun,
+  verifyRuleSet,
+  voidRun,
+} from "@/lib/services/payroll/payroll";
+import { cp8dData, eaStatement, payslipPdf, runSchedule } from "@/lib/services/payroll/documents";
+import { resetDatabase } from "../helpers/db";
+
+const bal = async (code: string) => ((await accountBalances(db(), { to: "2099-12-31", codes: [code] }))[0]?.netSen ?? 0) / 100;
+
+let adminId: string;
+let approverId: string;
+let staffUserId: string;
+let empA: string;
+let empB: string;
+let bankId: string;
+let ruleSetId: string;
+
+const baseEmployee = {
+  employmentType: "permanent",
+  residency: "citizen",
+  paymentMethod: "bank_transfer",
+  epfEnabled: true,
+  socsoEnabled: true,
+  socsoCategory: "auto",
+  eisEnabled: true,
+  lindungEnabled: true,
+  hrdEnabled: true,
+  pcbEnabled: true,
+  taxResident: true,
+  pcbCategory: 1,
+  childReliefUnits: 0,
+  disabled: false,
+  spouseDisabled: false,
+  zakatMonthly: 0,
+  tp3Gross: 0,
+  tp3Epf: 0,
+  tp3Pcb: 0,
+  tp3Zakat: 0,
+};
+
+beforeAll(async () => {
+  await resetDatabase();
+  const users = await db()
+    .insert(schema.users)
+    .values([
+      { email: "hr-admin@example.com", name: "HR Admin", role: "super_admin", passwordHash: "x" },
+      { email: "director@example.com", name: "Director", role: "director", passwordHash: "x" },
+      { email: "staff@example.com", name: "Staff", role: "operations", passwordHash: "x" },
+    ])
+    .returning();
+  [adminId, approverId, staffUserId] = users.map((u) => u.id);
+  const [bank] = await db().select().from(schema.bankAccounts).limit(1);
+  bankId = bank.id;
+  const [rs] = await db().select().from(schema.statutoryRuleSets).limit(1);
+  ruleSetId = rs.id;
+  await saveSettings("hr", { hrdRegistered: true, hrdRate: 1 }, adminId);
+});
+afterAll(closeDb);
+
+describe("Employees", () => {
+  it("creates employees with encrypted identifiers", async () => {
+    const a = await createEmployee(adminId, {
+      ...baseEmployee,
+      fullName: "Aisyah Rahman",
+      hireDate: "2025-01-06",
+      dateOfBirth: "1994-02-11",
+      gender: "female",
+      basicSalary: 5000,
+      userId: staffUserId,
+      pii: { identityNo: "940211-14-5678", taxNo: "IG12345678090", epfNo: "12345678", bankName: "Maybank", bankAccountNo: "512345678901" },
+    });
+    empA = a.id;
+    expect(a.employeeNo).toBe("EMP-0001");
+    const [row] = await db().select().from(schema.employees).where(eq(schema.employees.id, empA));
+    expect(row.identityLast4).toBe("5678");
+    expect(row.pii).not.toContain("940211");
+    const pii = await readEmployeePii(adminId, empA);
+    expect(pii.identityNo).toBe("940211-14-5678");
+    const [log] = await db().select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "hr.employee.pii_view"));
+    expect(log.entityId).toBe(empA);
+
+    const b = await createEmployee(adminId, { ...baseEmployee, fullName: "Daniel Lim", hireDate: "2026-09-16", dateOfBirth: "1999-07-01", gender: "male", basicSalary: 3000 });
+    empB = b.id;
+  });
+
+  it("keeps sensitive fields when the editor may not change them", async () => {
+    await updateEmployee(adminId, empB, { ...baseEmployee, fullName: "Daniel Lim", hireDate: "2026-09-16", dateOfBirth: "1999-07-01", gender: "male", basicSalary: 3000, pii: { identityNo: "SHOULD-NOT-SAVE" } }, { canEditPii: false });
+    expect((await readEmployeePii(adminId, empB)).identityNo).toBe("");
+  });
+
+  it("refuses to link one login to two employees", async () => {
+    await expect(createEmployee(adminId, { ...baseEmployee, fullName: "Someone Else", hireDate: "2026-01-01", basicSalary: 2000, userId: staffUserId })).rejects.toThrow(/already linked/);
+  });
+});
+
+describe("Leave", () => {
+  it("counts working days, enforces balances and separates duties", async () => {
+    await addHolidays(adminId, "2026-08-31, Hari Kebangsaan\n2026-09-16, Hari Malaysia");
+    const [al] = await db().select().from(schema.leaveTypes).where(eq(schema.leaveTypes.code, "AL"));
+    const [ul] = await db().select().from(schema.leaveTypes).where(eq(schema.leaveTypes.code, "UL"));
+    // Mon 31 Aug (holiday) – Fri 4 Sep = 4 working days.
+    const r = await createLeaveRequest(staffUserId, { employeeId: empA, leaveTypeId: al.id, startDate: "2026-08-31", endDate: "2026-09-04" }, { selfService: true });
+    expect(r.days).toBe(4);
+    await expect(decideLeave(staffUserId, r.id, "approved")).rejects.toThrow(/own leave/);
+    await decideLeave(approverId, r.id, "approved");
+    const bals = await leaveBalances(empA, 2026);
+    const alBal = bals.find((b) => b.code === "AL")!;
+    expect(alBal.entitled).toBe(8);
+    expect(alBal.approved).toBe(4);
+    expect(alBal.available).toBe(4);
+    await expect(createLeaveRequest(adminId, { employeeId: empA, leaveTypeId: al.id, startDate: "2026-10-05", endDate: "2026-10-09" })).rejects.toThrow(/Not enough/);
+    await addLeaveAdjustment(adminId, { employeeId: empA, leaveTypeId: al.id, year: 2026, days: 2, reason: "Opening balance brought forward" });
+    expect((await leaveBalances(empA, 2026)).find((b) => b.code === "AL")!.available).toBe(6);
+    // Two days of unpaid leave in October feed the October payroll.
+    const u = await createLeaveRequest(adminId, { employeeId: empA, leaveTypeId: ul.id, startDate: "2026-10-12", endDate: "2026-10-13" });
+    await decideLeave(approverId, u.id, "approved");
+  });
+});
+
+describe("Payroll", () => {
+  let septRunId: string;
+  let octRunId: string;
+
+  it("generates a September run with pro-rated pay and recurring items", async () => {
+    const [allowance] = await db().select().from(schema.payItemTypes).where(eq(schema.payItemTypes.code, "ALLOWANCE"));
+    await addRecurringItem(adminId, empA, { itemTypeId: allowance.id, amount: 300, description: "Phone allowance" });
+    const run = await createRun(adminId, { year: 2026, month: 9, payDate: "2026-09-28" });
+    septRunId = run.id;
+    const items = await db().select().from(schema.payrollItems).where(eq(schema.payrollItems.runId, septRunId));
+    expect(items).toHaveLength(2);
+    const a = items.find((i) => i.employeeId === empA)!;
+    const b = items.find((i) => i.employeeId === empB)!;
+    expect(Number(a.grossPay)).toBe(5300);
+    expect(Number(a.epfEmployee)).toBe(583); // RM5,300 → band 5,300 × 11%
+    expect(Number(a.hrdLevy)).toBe(53);
+    expect(b.daysPaid).toBe(15);
+    expect(Number(b.grossPay)).toBe(1500);
+  });
+
+  it("will not approve until the rule set is verified, and again after it changes", async () => {
+    const [run] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, septRunId));
+    expect((await approvalBlockers(db(), run)).join(" ")).toMatch(/not been verified/);
+    await expect(approveRun(approverId, septRunId)).rejects.toThrow(/not been verified/);
+    // Importing an official table edits the rule set: it returns to draft and the run must be recalculated.
+    const rows = Array.from({ length: 10 }, (_, i) => `${(i + 1) * 600},${((i + 1) * 600 * 0.002).toFixed(2)},${((i + 1) * 600 * 0.002).toFixed(2)}`).join("\n");
+    await importContributionTable(adminId, ruleSetId, "eis", `Upper limit,Employer,Employee\n${rows}`);
+    const [rs] = await db().select().from(schema.statutoryRuleSets).where(eq(schema.statutoryRuleSets.id, ruleSetId));
+    expect(rs.status).toBe("draft");
+    await verifyRuleSet(approverId, ruleSetId, "Checked against test fixtures for the automated suite");
+    await expect(approveRun(approverId, septRunId)).rejects.toThrow(/recalculate/i);
+    await recalculateRun(adminId, septRunId);
+    const [after] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, septRunId));
+    expect(await approvalBlockers(db(), after)).toEqual([]);
+  });
+
+  it("approves, posts a balanced accrual and freezes the run", async () => {
+    const res = await approveRun(approverId, septRunId);
+    expect(res.entryNo).toBeTruthy();
+    const [run] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, septRunId));
+    expect(run.status).toBe("approved");
+    const items = await db().select().from(schema.payrollItems).where(eq(schema.payrollItems.runId, septRunId));
+    const sum = (k: keyof (typeof items)[number]) => items.reduce((a, i) => a + Number(i[k]), 0);
+    expect(await bal("2310")).toBeCloseTo(-sum("netPay"), 2);
+    expect(await bal("2320")).toBeCloseTo(-(sum("epfEmployee") + sum("epfEmployer")), 2);
+    expect(await bal("6500")).toBeCloseTo(sum("grossPay"), 2);
+    expect(await bal("6520")).toBeCloseTo(sum("hrdLevy"), 2);
+    const [{ dr, cr }] = (
+      await db().execute<{ dr: string; cr: string }>(sql`SELECT SUM(debit) dr, SUM(credit) cr FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id WHERE je.source_type = 'payroll_run'`)
+    ).rows;
+    expect(Number(dr)).toBeCloseTo(Number(cr), 2);
+    await expect(db().update(schema.payrollItems).set({ netPay: "1.00" }).where(eq(schema.payrollItems.runId, septRunId))).rejects.toThrow();
+  });
+
+  it("brings approved claims and unpaid leave into October", async () => {
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Logistics"));
+    const c = await createClaim(staffUserId, { employeeId: empA, expenseDate: "2026-10-02", categoryId: cat.id, description: "Courier for samples", amount: 45.5 }, { selfService: true });
+    await decideClaim(approverId, c.id, "approved");
+    const run = await createRun(adminId, { year: 2026, month: 10, payDate: "2026-10-28" });
+    octRunId = run.id;
+    const [a] = await db().select().from(schema.payrollItems).where(and(eq(schema.payrollItems.runId, octRunId), eq(schema.payrollItems.employeeId, empA)));
+    expect(Number(a.unpaidLeaveDays)).toBe(2);
+    expect(Number(a.reimbursements)).toBe(45.5);
+    // 5,000 basic − 2 × (5,000 ÷ 26) + 300 allowance
+    expect(Number(a.grossPay)).toBeCloseTo(5000 - Math.round((5000 / 26) * 2 * 100) / 100 + 300, 2);
+    // Year-to-date from September feeds MTD.
+    expect(JSON.stringify(a.trace)).toContain("ΣY");
+    const [bonus] = await db().select().from(schema.payItemTypes).where(eq(schema.payItemTypes.code, "BONUS"));
+    await addManualLine(adminId, octRunId, a.id, { itemTypeId: bonus.id, amount: 2000, description: "Festive bonus" });
+    await regenerateRun(adminId, octRunId); // keeps the manual line
+    const lines = await db().select().from(schema.payrollItemLines).innerJoin(schema.payrollItems, eq(schema.payrollItems.id, schema.payrollItemLines.itemId)).where(eq(schema.payrollItems.runId, octRunId));
+    expect(lines.some((l) => l.payroll_item_lines.code === "BONUS")).toBe(true);
+    expect(lines.some((l) => l.payroll_item_lines.source === "claim")).toBe(true);
+  });
+
+  it("documents: payslip, schedules and year-end data", async () => {
+    const [a] = await db().select().from(schema.payrollItems).where(and(eq(schema.payrollItems.runId, septRunId), eq(schema.payrollItems.employeeId, empA)));
+    const slip = await payslipPdf(a.id, { revealIds: false });
+    expect(slip.pdf.subarray(0, 4).toString()).toBe("%PDF");
+    const epf = await runSchedule(septRunId, "epf", false, "xlsx");
+    expect(epf.sheets[0].rows[0].ic).not.toContain("940211");
+    const epfFull = await runSchedule(septRunId, "epf", true, "xlsx");
+    expect(epfFull.sheets[0].rows[0].ic).toBe("940211-14-5678");
+    const ea = await eaStatement(2026, empA, false);
+    expect(ea.kpis[0].value).toBe(5300);
+    const cp8d = await cp8dData(2026, false);
+    expect(cp8d.sheets[0].rows).toHaveLength(2);
+  });
+
+  it("records salary payment and remittances, then blocks void", async () => {
+    await recordSalaryPayment(approverId, septRunId, { date: "2026-09-28", bankAccountId: bankId });
+    expect(await bal("2310")).toBeCloseTo(0, 2);
+    await recordRemittance(approverId, septRunId, { agency: "epf", date: "2026-10-10", bankAccountId: bankId, reference: "EPF-SEP" });
+    expect(await bal("2320")).toBeCloseTo(0, 2);
+    await expect(recordRemittance(approverId, septRunId, { agency: "epf", date: "2026-10-10", bankAccountId: bankId })).rejects.toThrow(/already/);
+    await expect(voidRun(approverId, septRunId, "test")).rejects.toThrow(/paid/);
+  });
+
+  it("voids an approved October run and reverses its journal", async () => {
+    await recalculateRun(adminId, octRunId);
+    await approveRun(approverId, octRunId);
+    const before = await bal("6500");
+    await voidRun(approverId, octRunId, "Wrong bonus amount");
+    const after = await bal("6500");
+    expect(after).toBeLessThan(before);
+    const [claim] = await db().select().from(schema.expenseClaims);
+    expect(claim.payrollRunId).toBeNull();
+    // A new October run can be prepared after the void.
+    const again = await createRun(adminId, { year: 2026, month: 10, payDate: "2026-10-28" });
+    expect(again.id).not.toBe(octRunId);
+  });
+});

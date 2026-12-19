@@ -55,6 +55,24 @@ export const SETTINGS_SCHEMAS = {
     weeklyEnabled: z.boolean().default(true),
     monthlyEnabled: z.boolean().default(true),
   }),
+  hr: z.object({
+    /** Working days, 0 = Sunday … 6 = Saturday. Used to count leave days. */
+    workDays: z.array(z.number().int().min(0).max(6)).default([1, 2, 3, 4, 5]),
+    /** Daily rate for unpaid leave = monthly basic ÷ this (Employment Act 1955: 26). */
+    unpaidLeaveDivisor: z.number().positive().default(26),
+    /** Day of the month salaries are paid; 0 = last day of the month. */
+    payDay: z.number().int().min(0).max(31).default(0),
+    hrdRegistered: z.boolean().default(false),
+    /** HRD Corp levy rate (%): 1 for 10+ Malaysian employees, 0.5 optional for 5–9. */
+    hrdRate: z.number().min(0).max(5).default(1),
+    /** Reimburse approved expense claims through the next payroll run. */
+    claimsViaPayroll: z.boolean().default(true),
+    epfEmployerNo: z.string().default(""),
+    socsoEmployerNo: z.string().default(""),
+    lhdnEmployerNo: z.string().default(""), // employer's E number
+    hrdCorpNo: z.string().default(""),
+    payslipNote: z.string().default(""),
+  }),
   assistant: z.object({
     enabled: z.boolean().default(true),
     model: z.string().default("claude-opus-5-5"),

@@ -30,6 +30,14 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   { code: "2200", name: "SST Payable", type: "liability", subtype: "tax_payable" },
   { code: "2300", name: "Accrued Expenses", type: "liability", subtype: "accrual" },
   { code: "2400", name: "Customer Credits & Gift Cards", type: "liability", subtype: "other_current" },
+  { code: "2310", name: "Salaries Payable", type: "liability", subtype: "accrual", description: "Net pay from approved payroll runs not yet paid to employees." },
+  { code: "2320", name: "EPF Payable", type: "liability", subtype: "statutory_payable" },
+  { code: "2330", name: "SOCSO & LINDUNG Payable", type: "liability", subtype: "statutory_payable" },
+  { code: "2340", name: "EIS Payable", type: "liability", subtype: "statutory_payable" },
+  { code: "2350", name: "PCB / MTD Payable", type: "liability", subtype: "statutory_payable" },
+  { code: "2360", name: "Zakat Payable", type: "liability", subtype: "statutory_payable" },
+  { code: "2370", name: "HRD Corp Levy Payable", type: "liability", subtype: "statutory_payable" },
+  { code: "2380", name: "Other Payroll Deductions Payable", type: "liability", subtype: "accrual" },
   { code: "2500", name: "Partner / Director Loans", type: "liability", subtype: "loan", cashFlowCategory: "financing" },
   // Equity
   { code: "3000", name: "Partners' Capital", type: "equity", subtype: "capital", cashFlowCategory: "financing" },
@@ -57,6 +65,7 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   { code: "6400", name: "Professional Fees", type: "expense", subtype: "opex" },
   { code: "6500", name: "Salaries & Wages", type: "expense", subtype: "opex" },
   { code: "6510", name: "EPF / SOCSO / EIS Contributions", type: "expense", subtype: "opex" },
+  { code: "6520", name: "HRD Corp Levy", type: "expense", subtype: "opex" },
   { code: "6600", name: "Rental", type: "expense", subtype: "opex" },
   { code: "6700", name: "Office Expenses & Utilities", type: "expense", subtype: "opex" },
   { code: "6800", name: "Bank Charges", type: "expense", subtype: "opex" },
@@ -124,4 +133,48 @@ export const TAX_CODES = [
 export const GATEWAY_FEE_RULES = [
   { gateway: "Bank Deposit", percent: "0", fixedFee: "0", clearingAccountCode: "1010", note: "Manual bank transfer — paid straight into the operating bank account, no gateway fee." },
   { gateway: "manual", percent: "0", fixedFee: "0", clearingAccountCode: "1010", note: "Manual payment recorded in Shopify." },
+];
+
+type PayItemSeed = {
+  code: string;
+  name: string;
+  kind: "earning" | "deduction" | "relief";
+  epf?: boolean;
+  socso?: boolean;
+  eis?: boolean;
+  hrd?: boolean;
+  pcb?: "normal" | "additional" | "exempt";
+  accountCode: string;
+  isSystem?: boolean;
+  note?: string;
+};
+
+/**
+ * Pay items. The statutory flags follow common practice for each kind of payment; the treatment of a
+ * specific payment depends on its nature, so confirm with KWSP/PERKESO/LHDN guidance and edit as needed.
+ */
+export const PAY_ITEM_TYPES: PayItemSeed[] = [
+  { code: "BASIC", name: "Basic salary", kind: "earning", epf: true, socso: true, eis: true, hrd: true, pcb: "normal", accountCode: "6500", isSystem: true },
+  { code: "UNPAID", name: "Unpaid leave", kind: "earning", epf: true, socso: true, eis: true, hrd: true, pcb: "normal", accountCode: "6500", isSystem: true, note: "Entered as a negative amount: basic ÷ divisor × unpaid days." },
+  { code: "ALLOWANCE", name: "Fixed allowance", kind: "earning", epf: true, socso: true, eis: true, hrd: true, pcb: "normal", accountCode: "6500" },
+  { code: "COMMISSION", name: "Commission", kind: "earning", epf: true, socso: true, eis: true, hrd: true, pcb: "normal", accountCode: "6500" },
+  { code: "OVERTIME", name: "Overtime", kind: "earning", epf: false, socso: true, eis: true, hrd: false, pcb: "normal", accountCode: "6500", note: "Overtime is generally excluded from EPF wages." },
+  { code: "BONUS", name: "Bonus", kind: "earning", epf: true, socso: false, eis: false, hrd: false, pcb: "additional", accountCode: "6500", note: "Additional remuneration for MTD; generally excluded from SOCSO/EIS wages." },
+  { code: "ARREARS", name: "Salary arrears", kind: "earning", epf: true, socso: true, eis: true, hrd: true, pcb: "additional", accountCode: "6500" },
+  { code: "TRAVEL", name: "Travel allowance", kind: "earning", epf: false, socso: false, eis: false, hrd: false, pcb: "normal", accountCode: "6500", note: "May be tax-exempt up to an annual limit for official duties; set MTD to exempt only if the conditions are met." },
+  { code: "REIMBURSE", name: "Expense reimbursement", kind: "earning", pcb: "exempt", accountCode: "6990", isSystem: true, note: "Repays business expenses; not remuneration. Approved claims use their own expense account." },
+  { code: "ADVANCE", name: "Salary advance recovery", kind: "deduction", accountCode: "1310", note: "Recovers an advance booked to Other Receivables." },
+  { code: "CP38", name: "CP38 additional tax deduction", kind: "deduction", accountCode: "2350", note: "Amount instructed by LHDN on a CP38 notice; remitted with MTD." },
+  { code: "OTHER_DED", name: "Other deduction", kind: "deduction", accountCode: "2380" },
+  { code: "TP1", name: "TP1 relief claim", kind: "relief", pcb: "exempt", accountCode: "-", isSystem: true, note: "Reliefs declared by the employee on Form TP1; reduces MTD only, not paid." },
+];
+
+/** Leave types with Employment Act 1955 minimums (as amended in 2022). Adjust to company policy where it is more generous. */
+export const LEAVE_TYPES = [
+  { code: "AL", name: "Annual leave", paid: true, entitlement: [{ minYears: 0, days: 8 }, { minYears: 2, days: 12 }, { minYears: 5, days: 16 }], prorate: true, sortOrder: 1, note: "s.60E minimums by completed years of service." },
+  { code: "SL", name: "Sick leave", paid: true, entitlement: [{ minYears: 0, days: 14 }, { minYears: 2, days: 18 }, { minYears: 5, days: 22 }], prorate: false, sortOrder: 2, note: "s.60F, when hospitalisation is not necessary." },
+  { code: "HL", name: "Hospitalisation leave", paid: true, entitlement: [{ minYears: 0, days: 60 }], prorate: false, sortOrder: 3, note: "s.60F: up to 60 days a year." },
+  { code: "ML", name: "Maternity leave", paid: true, entitlement: [{ minYears: 0, days: 98 }], prorate: false, calendarDays: true, gender: "female" as const, sortOrder: 4, note: "s.37: 98 consecutive days; eligibility conditions apply." },
+  { code: "PL", name: "Paternity leave", paid: true, entitlement: [{ minYears: 0, days: 7 }], prorate: false, calendarDays: true, gender: "male" as const, sortOrder: 5, note: "s.60FA: 7 consecutive days for married employees meeting the service condition." },
+  { code: "UL", name: "Unpaid leave", paid: false, entitlement: null, prorate: false, sortOrder: 9, note: "Deducted from pay at basic ÷ divisor per day." },
 ];

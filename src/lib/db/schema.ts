@@ -1376,3 +1376,358 @@ export const aiMessages = pgTable(
   },
   (t) => [index("ai_messages_conversation_idx").on(t.conversationId, t.createdAt)],
 );
+
+/* ───────────────────────────── HR & payroll ───────────────────────────── */
+
+export type Residency = "citizen" | "permanent_resident" | "foreign";
+/** LHDN MTD categories: 1 single; 2 married, spouse not working; 3 married with working spouse, divorced or widowed. */
+export type PcbCategory = 1 | 2 | 3;
+export type EmployeeStatus = "active" | "resigned" | "terminated" | "retired";
+
+export const employees = pgTable(
+  "employees",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeNo: text("employee_no").notNull(),
+    fullName: text("full_name").notNull(),
+    preferredName: text("preferred_name"),
+    /** ERP login used for self-service (own payslips, leave and claims). */
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    workEmail: text("work_email"),
+    phone: text("phone"),
+    department: text("department"),
+    position: text("position"),
+    employmentType: text("employment_type").$type<"permanent" | "contract" | "part_time" | "intern">().notNull().default("permanent"),
+    status: text("status").$type<EmployeeStatus>().notNull().default("active"),
+    hireDate: date("hire_date").notNull(),
+    confirmationDate: date("confirmation_date"),
+    terminationDate: date("termination_date"),
+    terminationReason: text("termination_reason"),
+    /** Needed for age-based EPF, SOCSO and EIS rules. */
+    dateOfBirth: date("date_of_birth"),
+    gender: text("gender").$type<"female" | "male">(),
+    residency: text("residency").$type<Residency>().notNull().default("citizen"),
+    /** Last 4 characters of the IC / passport number, for display and search; the full number is encrypted in `pii`. */
+    identityLast4: text("identity_last4"),
+    /** AES-256-GCM encrypted JSON: IC/passport, income tax no., EPF/SOCSO nos., bank details, address, emergency contact. */
+    pii: text("pii"),
+    basicSalary: money("basic_salary").notNull().default("0"),
+    paymentMethod: text("payment_method").$type<"bank_transfer" | "cash" | "cheque">().notNull().default("bank_transfer"),
+    epfEnabled: boolean("epf_enabled").notNull().default(true),
+    /** Optional higher rates (percent) the employee or employer elected; null uses the statutory rate. */
+    epfEmployeeRate: numeric("epf_employee_rate", { precision: 5, scale: 2 }),
+    epfEmployerRate: numeric("epf_employer_rate", { precision: 5, scale: 2 }),
+    socsoEnabled: boolean("socso_enabled").notNull().default(true),
+    /** auto: first category below 60, second category from 60; or forced. */
+    socsoCategory: text("socso_category").$type<"auto" | "first" | "second">().notNull().default("auto"),
+    eisEnabled: boolean("eis_enabled").notNull().default(true),
+    lindungEnabled: boolean("lindung_enabled").notNull().default(true),
+    hrdEnabled: boolean("hrd_enabled").notNull().default(true),
+    pcbEnabled: boolean("pcb_enabled").notNull().default(true),
+    taxResident: boolean("tax_resident").notNull().default(true),
+    pcbCategory: integer("pcb_category").$type<PcbCategory>().notNull().default(1),
+    /** Child relief units as defined in the LHDN MTD specification (e.g. 1 per child under 18). */
+    childReliefUnits: integer("child_relief_units").notNull().default(0),
+    disabled: boolean("disabled").notNull().default(false),
+    spouseDisabled: boolean("spouse_disabled").notNull().default(false),
+    /** Monthly zakat deducted through payroll (offsets MTD). */
+    zakatMonthly: money("zakat_monthly").notNull().default("0"),
+    /** Income from a previous employer in the same year (Borang TP3), for MTD. */
+    tp3Year: integer("tp3_year"),
+    tp3Gross: money("tp3_gross").notNull().default("0"),
+    tp3Epf: money("tp3_epf").notNull().default("0"),
+    tp3Pcb: money("tp3_pcb").notNull().default("0"),
+    tp3Zakat: money("tp3_zakat").notNull().default("0"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("employees_no_uq").on(t.employeeNo),
+    uniqueIndex("employees_user_uq").on(t.userId),
+    index("employees_status_idx").on(t.status),
+    check("employees_pcb_category_ck", sql`${t.pcbCategory} IN (1, 2, 3)`),
+    check("employees_salary_ck", sql`${t.basicSalary} >= 0`),
+  ],
+);
+
+/**
+ * Catalogue of pay items. Flags decide which statutory wage bases an item counts towards; they are
+ * editable because treatment depends on the nature of the payment.
+ */
+export const payItemTypes = pgTable("pay_item_types", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  /** earning: adds to gross pay. deduction: reduces net pay after statutory deductions. relief: not paid; a TP1 relief claim for MTD only. */
+  kind: text("kind").$type<"earning" | "deduction" | "relief">().notNull(),
+  epf: boolean("epf").notNull().default(false),
+  socso: boolean("socso").notNull().default(false),
+  eis: boolean("eis").notNull().default(false),
+  hrd: boolean("hrd").notNull().default(false),
+  /** normal: regular remuneration; additional: bonus, arrears and other irregular pay; exempt: not taxable. */
+  pcb: text("pcb").$type<"normal" | "additional" | "exempt">().notNull().default("normal"),
+  /** Ledger account: expense for earnings, receivable/liability for deductions. */
+  accountCode: text("account_code").notNull(),
+  isSystem: boolean("is_system").notNull().default(false),
+  isActive: boolean("is_active").notNull().default(true),
+  note: text("note"),
+});
+
+export const employeeRecurringItems = pgTable(
+  "employee_recurring_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    itemTypeId: uuid("item_type_id")
+      .notNull()
+      .references(() => payItemTypes.id),
+    description: text("description"),
+    amount: money("amount").notNull(),
+    startDate: date("start_date"),
+    endDate: date("end_date"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("employee_recurring_items_emp_idx").on(t.employeeId)],
+);
+
+export const leaveTypes = pgTable("leave_types", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  paid: boolean("paid").notNull().default(true),
+  /** Days per year by completed years of service, e.g. [{minYears:0,days:8},{minYears:2,days:12}]. null = no fixed entitlement. */
+  entitlement: jsonb("entitlement").$type<{ minYears: number; days: number }[] | null>(),
+  /** Pro-rate the entitlement in the years an employee joins or leaves. */
+  prorate: boolean("prorate").notNull().default(false),
+  /** Count calendar days (e.g. maternity) instead of working days. */
+  calendarDays: boolean("calendar_days").notNull().default(false),
+  carryForwardMax: numeric("carry_forward_max", { precision: 5, scale: 1 }).notNull().default("0"),
+  gender: text("gender").$type<"female" | "male">(),
+  isActive: boolean("is_active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  note: text("note"),
+});
+
+export const publicHolidays = pgTable("public_holidays", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  holidayDate: date("holiday_date").notNull().unique(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+export const leaveRequests = pgTable(
+  "leave_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    leaveTypeId: uuid("leave_type_id")
+      .notNull()
+      .references(() => leaveTypes.id),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date").notNull(),
+    halfDay: text("half_day").$type<"am" | "pm">(),
+    days: numeric("days", { precision: 5, scale: 1 }).notNull(),
+    reason: text("reason"),
+    status: text("status").$type<"pending" | "approved" | "rejected" | "cancelled">().notNull().default("pending"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: ts("decided_at"),
+    decisionNote: text("decision_note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("leave_requests_emp_idx").on(t.employeeId, t.startDate),
+    index("leave_requests_status_idx").on(t.status),
+    check("leave_requests_dates_ck", sql`${t.endDate} >= ${t.startDate}`),
+  ],
+);
+
+/** Opening balances, carry-forward and manual corrections (positive adds days, negative removes). */
+export const leaveAdjustments = pgTable(
+  "leave_adjustments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    leaveTypeId: uuid("leave_type_id")
+      .notNull()
+      .references(() => leaveTypes.id),
+    year: integer("year").notNull(),
+    days: numeric("days", { precision: 5, scale: 1 }).notNull(),
+    reason: text("reason").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("leave_adjustments_emp_idx").on(t.employeeId, t.year)],
+);
+
+export const expenseClaims = pgTable(
+  "expense_claims",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    claimNo: text("claim_no").notNull().unique(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    expenseDate: date("expense_date").notNull(),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => expenseCategories.id),
+    description: text("description").notNull(),
+    amount: money("amount").notNull(),
+    receiptRef: text("receipt_ref"),
+    status: text("status").$type<"submitted" | "approved" | "rejected" | "paid" | "cancelled">().notNull().default("submitted"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: ts("decided_at"),
+    decisionNote: text("decision_note"),
+    /** payroll: reimbursed in a payroll run; direct: paid from a bank account. */
+    paidVia: text("paid_via").$type<"payroll" | "direct">(),
+    payrollRunId: uuid("payroll_run_id"),
+    paidAt: ts("paid_at"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("expense_claims_emp_idx").on(t.employeeId), index("expense_claims_status_idx").on(t.status), check("expense_claims_amount_ck", sql`${t.amount} > 0`)],
+);
+
+/**
+ * Effective-dated statutory parameters (EPF, SOCSO, EIS, LINDUNG 24 Jam, HRD levy, MTD).
+ * A payroll run uses the latest set effective on or before the end of its month and keeps a copy.
+ * A run cannot be approved until its rule set has been verified against the official tables.
+ */
+export const statutoryRuleSets = pgTable("statutory_rule_sets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  effectiveFrom: date("effective_from").notNull().unique(),
+  rules: jsonb("rules").notNull(),
+  sources: text("sources"),
+  status: text("status").$type<"draft" | "verified">().notNull().default("draft"),
+  verifiedBy: uuid("verified_by").references(() => users.id, { onDelete: "set null" }),
+  verifiedAt: ts("verified_at"),
+  verificationNote: text("verification_note"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export type PayrollRunStatus = "draft" | "approved" | "paid" | "void";
+
+export const payrollRuns = pgTable(
+  "payroll_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runNo: text("run_no").notNull().unique(),
+    periodYear: integer("period_year").notNull(),
+    periodMonth: integer("period_month").notNull(),
+    payDate: date("pay_date").notNull(),
+    status: text("status").$type<PayrollRunStatus>().notNull().default("draft"),
+    ruleSetId: uuid("rule_set_id").references(() => statutoryRuleSets.id),
+    /** Copy of the rules used, so later edits to the rule set never change a past run. */
+    ruleSnapshot: jsonb("rule_snapshot"),
+    ruleSetVerified: boolean("rule_set_verified").notNull().default(false),
+    totalGross: money("total_gross").notNull().default("0"),
+    totalNet: money("total_net").notNull().default("0"),
+    totalEmployerCost: money("total_employer_cost").notNull().default("0"),
+    employeeCount: integer("employee_count").notNull().default(0),
+    notes: text("notes"),
+    computedAt: ts("computed_at"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: ts("approved_at"),
+    journalEntryId: uuid("journal_entry_id"),
+    paidAt: ts("paid_at"),
+    paidBankAccountId: uuid("paid_bank_account_id").references(() => bankAccounts.id),
+    /** Statutory remittances recorded against this run: { epf: { date, entryId, reference }, ... }. */
+    remittances: jsonb("remittances").$type<Record<string, { date: string; entryId: string; reference?: string | null; amount: string }>>().notNull().default({}),
+    voidReason: text("void_reason"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("payroll_runs_period_uq").on(t.periodYear, t.periodMonth).where(sql`${t.status} <> 'void'`),
+    check("payroll_runs_month_ck", sql`${t.periodMonth} BETWEEN 1 AND 12`),
+  ],
+);
+
+export const payrollItems = pgTable(
+  "payroll_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => payrollRuns.id, { onDelete: "cascade" }),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    /** Employee details as at the run (name, number, residency, age, MTD category ...). */
+    profile: jsonb("profile").notNull(),
+    daysInMonth: integer("days_in_month").notNull(),
+    daysPaid: integer("days_paid").notNull(),
+    unpaidLeaveDays: numeric("unpaid_leave_days", { precision: 5, scale: 1 }).notNull().default("0"),
+    basicSalary: money("basic_salary").notNull(),
+    grossPay: money("gross_pay").notNull().default("0"),
+    totalDeductions: money("total_deductions").notNull().default("0"),
+    netPay: money("net_pay").notNull().default("0"),
+    reimbursements: money("reimbursements").notNull().default("0"),
+    epfWage: money("epf_wage").notNull().default("0"),
+    socsoWage: money("socso_wage").notNull().default("0"),
+    eisWage: money("eis_wage").notNull().default("0"),
+    hrdWage: money("hrd_wage").notNull().default("0"),
+    epfEmployee: money("epf_employee").notNull().default("0"),
+    epfEmployer: money("epf_employer").notNull().default("0"),
+    socsoEmployee: money("socso_employee").notNull().default("0"),
+    socsoEmployer: money("socso_employer").notNull().default("0"),
+    eisEmployee: money("eis_employee").notNull().default("0"),
+    eisEmployer: money("eis_employer").notNull().default("0"),
+    lindungEmployee: money("lindung_employee").notNull().default("0"),
+    hrdLevy: money("hrd_levy").notNull().default("0"),
+    grossNormal: money("gross_normal").notNull().default("0"),
+    grossAdditional: money("gross_additional").notNull().default("0"),
+    epfOnAdditional: money("epf_on_additional").notNull().default("0"),
+    reliefs: money("reliefs").notNull().default("0"),
+    pcb: money("pcb").notNull().default("0"),
+    pcbAdditional: money("pcb_additional").notNull().default("0"),
+    /** A figure from LHDN (e.g. the e-PCB calculator) that replaces the computed MTD. */
+    pcbOverride: money("pcb_override"),
+    zakat: money("zakat").notNull().default("0"),
+    otherDeductions: money("other_deductions").notNull().default("0"),
+    employerCost: money("employer_cost").notNull().default("0"),
+    /** Step-by-step statutory working, shown on screen so every figure can be checked. */
+    trace: jsonb("trace"),
+    warnings: jsonb("warnings").$type<string[]>().notNull().default([]),
+    notes: text("notes"),
+  },
+  (t) => [uniqueIndex("payroll_items_run_emp_uq").on(t.runId, t.employeeId), index("payroll_items_emp_idx").on(t.employeeId)],
+);
+
+export const payrollItemLines = pgTable(
+  "payroll_item_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => payrollItems.id, { onDelete: "cascade" }),
+    itemTypeId: uuid("item_type_id").references(() => payItemTypes.id),
+    code: text("code").notNull(),
+    description: text("description").notNull(),
+    kind: text("kind").$type<"earning" | "deduction" | "relief">().notNull(),
+    amount: money("amount").notNull(),
+    epf: boolean("epf").notNull(),
+    socso: boolean("socso").notNull(),
+    eis: boolean("eis").notNull(),
+    hrd: boolean("hrd").notNull(),
+    pcb: text("pcb").$type<"normal" | "additional" | "exempt">().notNull(),
+    accountCode: text("account_code").notNull(),
+    /** basic | recurring | manual | claim | unpaid_leave */
+    source: text("source").notNull(),
+    sourceId: uuid("source_id"),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("payroll_item_lines_item_idx").on(t.itemId)],
+);

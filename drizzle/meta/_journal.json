@@ -29,6 +29,13 @@
       "when": 1797671420940,
       "tag": "0003_refund_split",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797688597078,
+      "tag": "0004_hr_payroll",
+      "breakpoints": true
     }
   ]
 }

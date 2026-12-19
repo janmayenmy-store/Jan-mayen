@@ -19,6 +19,8 @@ export type FieldDef = {
   max?: number;
   step?: string;
   autoComplete?: string;
+  /** Textarea height in lines. */
+  rows?: number;
 };
 
 export type FormValues = Record<string, unknown>;
@@ -106,10 +108,14 @@ export function EntityForm({
             ) : (
               <Field label={`${f.label}${f.required ? " *" : ""}`} hint={f.hint} error={errors[f.name]}>
                 {f.type === "textarea" ? (
-                  <Textarea value={String(values[f.name] ?? "")} onChange={(e) => setValues((s) => ({ ...s, [f.name]: e.target.value }))} placeholder={f.placeholder} required={f.required} />
+                  <Textarea value={String(values[f.name] ?? "")} onChange={(e) => setValues((s) => ({ ...s, [f.name]: e.target.value }))} placeholder={f.placeholder} required={f.required} rows={f.rows} className={f.rows && f.rows > 8 ? "font-mono text-[12px]" : undefined} />
                 ) : f.type === "select" ? (
                   <Select value={String(values[f.name] ?? "")} onChange={(e) => setValues((s) => ({ ...s, [f.name]: e.target.value }))} required={f.required}>
-                    {!f.required && <option value="">—</option>}
+                    {(!f.required || !values[f.name]) && (
+                      <option value="" disabled={f.required}>
+                        {f.required ? "Choose…" : "—"}
+                      </option>
+                    )}
                     {f.options?.map((o) => (
                       <option key={o.value} value={o.value}>
                         {o.label}

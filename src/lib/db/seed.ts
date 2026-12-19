@@ -1,11 +1,13 @@
 /**
  * Seeds reference data: chart of accounts, expense categories, tax codes, gateway fee rules,
- * a default bank account and an ERP warehouse. Idempotent — safe to run repeatedly.
+ * a default bank account, an ERP warehouse, pay items, leave types and a DRAFT statutory rule set.
+ * Idempotent — safe to run repeatedly.
  * Contains NO business transactions: all operational data comes from Shopify, Buffer or user entry.
  */
 import { eq } from "drizzle-orm";
 import { closeDb, db, schema, type DbOrTx } from "./index";
-import { CHART_OF_ACCOUNTS, EXPENSE_CATEGORIES, GATEWAY_FEE_RULES, TAX_CODES } from "./seed-data";
+import { CHART_OF_ACCOUNTS, EXPENSE_CATEGORIES, GATEWAY_FEE_RULES, LEAVE_TYPES, PAY_ITEM_TYPES, TAX_CODES } from "./seed-data";
+import { DEFAULT_RULES_EFFECTIVE, DEFAULT_RULES_NAME, SOURCES, defaultRules } from "../services/payroll/default-rules";
 
 export async function seedReferenceData(tx: DbOrTx = db()) {
   for (const a of CHART_OF_ACCOUNTS) {
@@ -30,6 +32,19 @@ export async function seedReferenceData(tx: DbOrTx = db()) {
   if (banks.length === 0) {
     await tx.insert(schema.bankAccounts).values({ name: "Operating Account", accountId: byCode.get("1010")! });
   }
+  for (const t of PAY_ITEM_TYPES) {
+    await tx
+      .insert(schema.payItemTypes)
+      .values({ epf: false, socso: false, eis: false, hrd: false, pcb: "normal", ...t })
+      .onConflictDoNothing({ target: schema.payItemTypes.code });
+  }
+  for (const l of LEAVE_TYPES) await tx.insert(schema.leaveTypes).values(l).onConflictDoNothing({ target: schema.leaveTypes.code });
+  // A draft statutory rule set to start from. It must be verified before any payroll run can be approved.
+  const ruleSets = await tx.select({ id: schema.statutoryRuleSets.id }).from(schema.statutoryRuleSets).limit(1);
+  if (ruleSets.length === 0) {
+    await tx.insert(schema.statutoryRuleSets).values({ name: DEFAULT_RULES_NAME, effectiveFrom: DEFAULT_RULES_EFFECTIVE, rules: defaultRules(), sources: SOURCES, status: "draft" });
+  }
+
   const erpWh = await tx.select({ id: schema.warehouses.id }).from(schema.warehouses).where(eq(schema.warehouses.code, "ERP-MAIN")).limit(1);
   if (erpWh.length === 0) {
     await tx.insert(schema.warehouses).values({
