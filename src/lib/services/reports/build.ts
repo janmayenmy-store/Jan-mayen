@@ -2,7 +2,7 @@
  * Business report assembly: every figure comes from the analytics services, with the period,
  * comparison period and data sources stated in the report itself.
  */
-import { formatPeriod, localDate, previousPeriod, type Period } from "@/lib/dates";
+import { formatPeriod, previousPeriod, type Period } from "@/lib/dates";
 import type { Kpi, ReportDoc, Sheet } from "@/lib/export";
 import { getSettings } from "@/lib/settings";
 import { salesBreakdown, salesSeries, salesSummary } from "@/lib/services/analytics/sales";
@@ -145,7 +145,7 @@ export async function buildBusinessReport(type: ReportType, period: Period, sect
         { key: "attributionRule", label: "Attribution rule" },
       ],
       rows: campaigns,
-      note: "Attributed = orders with the campaign's UTM campaign or discount code. Engagement is not counted as sales.",
+      note: "Lifetime figures for campaigns running in the period. Attributed = orders with the campaign's UTM campaign or discount code, up to 7 days after it ends. Engagement is not counted as sales.",
     });
   }
   sheets.push({
@@ -178,7 +178,7 @@ export async function buildBusinessReport(type: ReportType, period: Period, sect
     subtitle: company.legalName,
     meta: [
       { label: "Period", value: formatPeriod(period) },
-      { label: "Generated", value: `${localDate()} (${new Date().toISOString().slice(11, 16)} UTC)` },
+      { label: "Generated", value: `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC` },
       { label: "Sources", value: "ERP records synced from Shopify (orders, refunds, products, inventory) and Buffer (posts, metrics); ERP ledger and expenses" },
       { label: "Last Shopify order sync", value: shopifyOrdersSync ? new Date(shopifyOrdersSync).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "Never" },
       { label: "Last Buffer sync", value: bufferSync ? new Date(bufferSync).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "Never" },

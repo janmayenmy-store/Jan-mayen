@@ -225,6 +225,20 @@ export function parseDate(v: string, fmt: BankCsvMapping["dateFormat"]): string 
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === iso ? iso : null;
 }
 
+/**
+ * Reads a date whose format is detected from the value itself (for analytics exports where the format is not
+ * chosen by the user). Slash and dash dates are read day-first, the Malaysian convention.
+ */
+export function parseDateAuto(v: string): string | null {
+  const s = v.trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{1,2}-\d{1,2}/.test(s)) return parseDate(s.slice(0, 10), "YYYY-MM-DD");
+  if (/^\d{1,2}\s+[A-Za-z]{3}/.test(s)) return parseDate(s, "DD MMM YYYY");
+  if (/^\d{1,2}-\d{1,2}-\d{2,4}$/.test(s)) return parseDate(s, "DD-MM-YYYY");
+  if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(s)) return parseDate(s, "DD/MM/YYYY");
+  return null;
+}
+
 export function parseAmount(v: unknown): number | null {
   if (v === null || v === undefined) return null;
   let s = String(v).trim();

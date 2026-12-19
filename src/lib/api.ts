@@ -93,6 +93,7 @@ export function errorResponse(err: unknown, req?: NextRequest) {
   }
   const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
   if (pgCode === "23505") return NextResponse.json({ error: "A record with the same unique value already exists." }, { status: 409 });
+  if (pgCode === "23503") return NextResponse.json({ error: "A linked record was not found, or this record is still in use elsewhere." }, { status: 422 });
   if (pgCode === "23514" || pgCode === "P0001") {
     const message = (err as { cause?: { message?: string }; message?: string })?.cause?.message ?? (err as Error).message;
     return NextResponse.json({ error: message }, { status: 422 });

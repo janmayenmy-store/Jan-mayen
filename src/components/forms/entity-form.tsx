@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 export type FieldDef = {
   name: string;
   label: string;
-  type?: "text" | "email" | "number" | "money" | "date" | "textarea" | "select" | "checkbox" | "password" | "tags" | "url";
+  type?: "text" | "email" | "number" | "money" | "date" | "textarea" | "select" | "multiselect" | "checkbox" | "password" | "tags" | "url";
   options?: { value: string; label: string }[];
   required?: boolean;
   hint?: string;
@@ -32,6 +32,7 @@ export function toPayload(fields: FieldDef[], raw: Record<string, unknown>): For
     if (f.type === "checkbox") out[f.name] = Boolean(v);
     else if (f.type === "number" || f.type === "money") out[f.name] = v === "" || v == null ? null : Number(v);
     else if (f.type === "tags") out[f.name] = String(v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (f.type === "multiselect") out[f.name] = Array.isArray(v) ? v : [];
     else out[f.name] = v === "" || v == null ? null : v;
   }
   return out;
@@ -65,13 +66,14 @@ export function EntityForm({
     const v: Record<string, unknown> = {};
     for (const f of fields) {
       const iv = initial[f.name];
-      v[f.name] = f.type === "checkbox" ? Boolean(iv) : f.type === "tags" ? (Array.isArray(iv) ? iv.join(", ") : (iv ?? "")) : (iv ?? "");
+      v[f.name] =
+        f.type === "checkbox" ? Boolean(iv) : f.type === "tags" ? (Array.isArray(iv) ? iv.join(", ") : (iv ?? "")) : f.type === "multiselect" ? (Array.isArray(iv) ? iv : []) : (iv ?? "");
     }
     return v;
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<boolean | string>(false);
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
@@ -81,10 +83,10 @@ export function EntityForm({
     setError(null);
     setSaved(false);
     try {
-      const res = await api<{ id?: string }>(url, { method, body: { ...toPayload(fields, values), ...extra } });
+      const res = await api<{ id?: string; message?: string }>(url, { method, body: { ...toPayload(fields, values), ...extra } });
       onSaved?.(res);
       if (redirectTemplate) router.push(redirectTemplate.replace("{id}", String(res?.id ?? "")));
-      else setSaved(true);
+      else setSaved(res?.message ?? true);
       router.refresh();
     } catch (err) {
       setErrors(fieldErrors(err));
@@ -109,6 +111,32 @@ export function EntityForm({
               <Field label={`${f.label}${f.required ? " *" : ""}`} hint={f.hint} error={errors[f.name]}>
                 {f.type === "textarea" ? (
                   <Textarea value={String(values[f.name] ?? "")} onChange={(e) => setValues((s) => ({ ...s, [f.name]: e.target.value }))} placeholder={f.placeholder} required={f.required} rows={f.rows} className={f.rows && f.rows > 8 ? "font-mono text-[12px]" : undefined} />
+                ) : f.type === "multiselect" ? (
+                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-[12px] border border-line bg-white px-3 py-2">
+                    {(f.options ?? []).length === 0 ? (
+                      <p className="py-1 text-[12px] text-mist">{f.placeholder ?? "Nothing to choose from yet."}</p>
+                    ) : (
+                      f.options!.map((o) => {
+                        const selected = (values[f.name] as string[]).includes(o.value);
+                        return (
+                          <label key={o.value} className="flex items-center gap-2 text-[12.5px] text-ink">
+                            <input
+                              type="checkbox"
+                              className="h-3.5 w-3.5 accent-ink"
+                              checked={selected}
+                              onChange={(e) =>
+                                setValues((s) => {
+                                  const cur = (s[f.name] as string[]) ?? [];
+                                  return { ...s, [f.name]: e.target.checked ? [...cur, o.value] : cur.filter((x) => x !== o.value) };
+                                })
+                              }
+                            />
+                            {o.label}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
                 ) : f.type === "select" ? (
                   <Select value={String(values[f.name] ?? "")} onChange={(e) => setValues((s) => ({ ...s, [f.name]: e.target.value }))} required={f.required}>
                     {(!f.required || !values[f.name]) && (
@@ -146,7 +174,7 @@ export function EntityForm({
           {error}
         </p>
       )}
-      {saved && <p className="text-[12.5px] text-positive">Saved.</p>}
+      {saved && <p className="text-[12.5px] text-positive">{typeof saved === "string" ? saved : "Saved."}</p>}
       <Button type="submit" variant="primary" disabled={busy}>
         {busy ? "Saving…" : submitLabel}
       </Button>

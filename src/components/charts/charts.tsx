@@ -144,8 +144,9 @@ export function ColumnChart({
             </linearGradient>
           </defs>
           <CartesianGrid stroke={GRID} vertical={false} />
-          <XAxis dataKey="label" {...axisProps} interval={0} tickFormatter={shortDate} />
-          <YAxis {...axisProps} width={56} tickFormatter={(v) => format(Number(v), fmt, true)} />
+          {/* Every category label while they fit; long daily series keep the ends and thin the rest. */}
+          <XAxis dataKey="label" {...axisProps} interval={data.length > 14 ? "preserveStartEnd" : 0} minTickGap={10} tickFormatter={shortDate} />
+          <YAxis {...axisProps} width={56} allowDecimals={fmt !== "number"} tickFormatter={(v) => format(Number(v), fmt, true)} />
           <Tooltip content={<ChartTooltip fmt={fmt} labels={{ value: label }} />} cursor={{ fill: "#efeeea", radius: 12 }} />
           <Bar dataKey="value" radius={[999, 999, 999, 999]} maxBarSize={22} isAnimationActive={false}>
             {data.map((_, i) => (

@@ -7,11 +7,11 @@
  */
 import { createHash } from "node:crypto";
 import Papa from "papaparse";
-import { and, eq, ilike, or } from "drizzle-orm";
+import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { DomainError } from "@/lib/errors";
 import { audit } from "@/lib/audit";
-import { parseAmount, parseDate, type BankCsvMapping } from "./accounting";
+import { parseAmount, parseDateAuto } from "./accounting";
 
 export class SocialImportError extends DomainError {}
 
@@ -43,14 +43,6 @@ function headerMap(headers: string[]) {
   return map;
 }
 
-function detectDateFormat(sample: string): BankCsvMapping["dateFormat"] {
-  const s = sample.trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return "YYYY-MM-DD";
-  if (/^\d{1,2}\s+[A-Za-z]{3}/.test(s)) return "DD MMM YYYY";
-  if (/^\d{1,2}-\d{1,2}-\d{4}/.test(s)) return "DD-MM-YYYY";
-  return "DD/MM/YYYY";
-}
-
 async function findOrCreateChannel(service: string, name: string) {
   const svc = service.trim().toLowerCase();
   const nm = name.trim();
@@ -66,6 +58,8 @@ async function findOrCreateChannel(service: string, name: string) {
 
 export async function recordFollowerSnapshot(userId: string, input: { channelId: string; date: string; followers: number; source?: "manual" | "csv" }) {
   if (!Number.isInteger(input.followers) || input.followers < 0) throw new SocialImportError("Followers must be a whole number");
+  const [channel] = await db().select({ id: schema.socialChannels.id }).from(schema.socialChannels).where(eq(schema.socialChannels.id, input.channelId)).limit(1);
+  if (!channel) throw new SocialImportError("That channel was not found. Pick a channel from the list.");
   await db()
     .insert(schema.socialFollowerSnapshots)
     .values({ channelId: input.channelId, snapshotDate: input.date, followers: input.followers, source: input.source ?? "manual", createdBy: userId })
@@ -81,11 +75,10 @@ export async function importFollowersCsv(userId: string, text: string) {
   const parsed = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), { header: true, skipEmptyLines: "greedy" });
   const h = headerMap(parsed.meta.fields ?? []);
   if (!h.channel || !h.date || !h.followers) throw new SocialImportError("The file needs channel, date and followers columns (network is recommended)");
-  const fmt = detectDateFormat(parsed.data[0]?.[h.date] ?? "");
   let imported = 0;
   const skipped: { row: number; error: string }[] = [];
   for (const [i, row] of parsed.data.entries()) {
-    const date = parseDate(row[h.date] ?? "", fmt);
+    const date = parseDateAuto(row[h.date] ?? "");
     const followers = parseAmount(row[h.followers]);
     if (!date || followers === null) {
       skipped.push({ row: i + 2, error: "Invalid date or follower count" });
@@ -98,18 +91,21 @@ export async function importFollowersCsv(userId: string, text: string) {
   return { imported, skipped };
 }
 
-/** Post analytics CSV. Rows are matched to existing posts by link, else stored as CSV posts (de-duplicated). */
+/**
+ * Post analytics CSV. Rows are matched to existing posts by link, else stored as CSV posts, de-duplicated by
+ * network + channel + date + link + text, so importing the same file twice updates rather than adds.
+ */
 export async function importPostsCsv(userId: string, text: string) {
   const parsed = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), { header: true, skipEmptyLines: "greedy" });
   const h = headerMap(parsed.meta.fields ?? []);
   if (!h.date || (!h.channel && !h.service)) throw new SocialImportError("The file needs a date column and a channel or network column");
-  const fmt = detectDateFormat(parsed.data[0]?.[h.date] ?? "");
   const num = (row: Record<string, string>, key: string) => (h[key] ? parseAmount(row[h[key]]) : null);
   let created = 0;
   let updated = 0;
   const skipped: { row: number; error: string }[] = [];
   for (const [i, row] of parsed.data.entries()) {
-    const date = parseDate((row[h.date] ?? "").slice(0, 11).trim(), fmt) ?? parseDate((row[h.date] ?? "").split(/[ T]/)[0], fmt);
+    const rawDate = (row[h.date] ?? "").trim();
+    const date = parseDateAuto(rawDate.slice(0, 11).trim()) ?? parseDateAuto(rawDate.split(/[ T]/)[0]);
     if (!date) {
       skipped.push({ row: i + 2, error: `Unrecognised date "${row[h.date] ?? ""}"` });
       continue;
@@ -156,8 +152,9 @@ export async function importPostsCsv(userId: string, text: string) {
       .insert(schema.socialPosts)
       .values({ bufferId: key, channelId, status: "sent", text: postText, externalLink: link, sentAt: new Date(`${date}T12:00:00+08:00`), source: "csv", ...values })
       .onConflictDoUpdate({ target: schema.socialPosts.bufferId, set: values })
-      .returning({ inserted: schema.socialPosts.createdAt });
-    if (res.length) created++;
+      .returning({ inserted: sql<boolean>`(xmax = 0)` });
+    if (res[0]?.inserted) created++;
+    else updated++;
   }
   await audit({ userId, action: "social.posts.import", summary: `${created} posts, ${updated} matched by link, ${skipped.length} skipped` });
   return { created, updated, skipped };

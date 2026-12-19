@@ -94,7 +94,7 @@ export async function campaignPerformance(opts: { ids?: string[]; activeBetween?
       newCustomers = Number(a.new_customers);
     }
     const [sp] = (
-      await db().execute(sql`SELECT COALESCE(SUM(amount), 0) AS spend FROM expenses WHERE campaign_id = ${c.id as string} AND status = 'posted'`)
+      await db().execute(sql`SELECT COALESCE(SUM(total), 0) AS spend FROM expenses WHERE campaign_id = ${c.id as string} AND status = 'posted'`)
     ).rows as { spend: string }[];
     const [so] = (
       await db().execute(sql`
@@ -143,7 +143,7 @@ export async function marketingSpend(p: { start: string; end: string }) {
       SELECT
         COALESCE((SELECT SUM(jl.debit - jl.credit) FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id JOIN accounts a ON a.id = jl.account_id
                   WHERE je.status = 'posted' AND a.subtype = 'marketing' AND je.entry_date BETWEEN ${p.start} AND ${p.end}), 0) AS ledger_spend,
-        COALESCE((SELECT SUM(amount) FROM expenses WHERE status = 'posted' AND campaign_id IS NOT NULL AND expense_date BETWEEN ${p.start} AND ${p.end}), 0) AS campaign_spend
+        COALESCE((SELECT SUM(total) FROM expenses WHERE status = 'posted' AND campaign_id IS NOT NULL AND expense_date BETWEEN ${p.start} AND ${p.end}), 0) AS campaign_spend
     `)
   ).rows as Record<string, string>[];
   return { ledgerSpend: Number(r.ledger_spend), campaignLinkedSpend: Number(r.campaign_spend) };
