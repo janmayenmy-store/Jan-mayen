@@ -60,3 +60,7 @@ export const formatPct = (v: number | null | undefined, digits = 1) =>
 
 /** Safe ratio: returns null instead of Infinity/NaN when the denominator is zero. */
 export const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
+
+const fmt2 = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** MYR as "RM 1,234.50"; any other currency as "USD 1,234.50". */
+export const formatMoney = (v: string | number | null | undefined, currency = "MYR") => (currency === "MYR" ? formatMYR(v) : `${currency} ${fmt2.format(toNumber(v))}`);

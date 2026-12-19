@@ -3,7 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Button, Field, Input, Select } from "@/components/ui";
+import { Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/client-api";
 import { cn } from "@/lib/cn";
 import { toPayload, type FieldDef } from "./entity-form";
@@ -97,6 +97,8 @@ export function DocumentForm({
   redirectTemplate,
   warehouseField,
   totals,
+  linked = [],
+  extra,
 }: {
   url: string;
   method?: "POST" | "PATCH" | "PUT";
@@ -108,8 +110,12 @@ export function DocumentForm({
   redirectTemplate?: string;
   /** Header field holding a warehouse id; the variant picker shows on-hand for that warehouse. */
   warehouseField?: string;
-  /** Show a running total of qty × this money column. */
-  totals?: { qty: string; amount: string };
+  /** Show a running total of qty × this money column (plus an optional tax column), in the currency held by `currencyField`. */
+  totals?: { qty: string; amount: string; tax?: string; currencyField?: string };
+  /** When header `field` changes to a key of `values`, set the other header fields listed there (e.g. supplier → currency). */
+  linked?: { field: string; values: Record<string, Record<string, string>> }[];
+  /** Fixed values sent with the form (ids the user does not edit). */
+  extra?: Record<string, unknown>;
 }) {
   const router = useRouter();
   const [header, setHeader] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map((f) => [f.name, initial[f.name] ?? (f.type === "checkbox" ? false : "")])));
@@ -119,6 +125,12 @@ export function DocumentForm({
   const [busy, setBusy] = useState(false);
 
   const setCell = (key: string, name: string, value: unknown) => setLines((ls) => ls.map((l) => (l._key === key ? { ...l, [name]: value } : l)));
+  const setField = (name: string, value: unknown) =>
+    setHeader((h) => {
+      const next = { ...h, [name]: value };
+      for (const link of linked) if (link.field === name && link.values[String(value)]) Object.assign(next, link.values[String(value)]);
+      return next;
+    });
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -133,7 +145,7 @@ export function DocumentForm({
             columns.map((c) => [c.name, c.type === "number" || c.type === "money" ? (l[c.name] === "" ? null : Number(l[c.name])) : l[c.name] === "" ? null : l[c.name]]),
           ),
         );
-      const res = await api<{ id?: string }>(url, { method, body: { ...toPayload(fields, header), lines: payloadLines } });
+      const res = await api<{ id?: string }>(url, { method, body: { ...toPayload(fields, header), ...extra, lines: payloadLines } });
       if (redirectTemplate) router.push(redirectTemplate.replace("{id}", String(res?.id ?? "")));
       router.refresh();
     } catch (err) {
@@ -144,7 +156,8 @@ export function DocumentForm({
     }
   }
 
-  const total = totals ? lines.reduce((a, l) => a + (Number(l[totals.qty]) || 0) * (Number(l[totals.amount]) || 0), 0) : 0;
+  const total = totals ? lines.reduce((a, l) => a + (Number(l[totals.qty]) || 0) * (Number(l[totals.amount]) || 0) + (totals.tax ? Number(l[totals.tax]) || 0 : 0), 0) : 0;
+  const totalCurrency = (totals?.currencyField && String(header[totals.currencyField] ?? "")) || "MYR";
 
   return (
     <form onSubmit={onSubmit} className="space-y-6">
@@ -153,20 +166,28 @@ export function DocumentForm({
           <div key={f.name} className={cn(f.span === 2 && "sm:col-span-2")}>
             <Field label={`${f.label}${f.required ? " *" : ""}`} hint={f.hint} error={errors[f.name]}>
               {f.type === "select" ? (
-                <Select value={String(header[f.name] ?? "")} onChange={(e) => setHeader((h) => ({ ...h, [f.name]: e.target.value }))} required={f.required}>
-                  {!f.required && <option value="">—</option>}
+                <Select value={String(header[f.name] ?? "")} onChange={(e) => setField(f.name, e.target.value)} required={f.required}>
+                  {f.required ? (
+                    <option value="" disabled>
+                      Choose…
+                    </option>
+                  ) : (
+                    <option value="">—</option>
+                  )}
                   {f.options?.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>
                   ))}
                 </Select>
+              ) : f.type === "textarea" ? (
+                <Textarea rows={f.rows ?? 2} value={String(header[f.name] ?? "")} onChange={(e) => setField(f.name, e.target.value)} required={f.required} placeholder={f.placeholder} />
               ) : (
                 <Input
                   type={f.type === "money" ? "number" : (f.type ?? "text")}
                   step={f.type === "money" ? "0.01" : f.step}
                   value={String(header[f.name] ?? "")}
-                  onChange={(e) => setHeader((h) => ({ ...h, [f.name]: e.target.value }))}
+                  onChange={(e) => setField(f.name, e.target.value)}
                   required={f.required}
                   placeholder={f.placeholder}
                 />
@@ -225,7 +246,7 @@ export function DocumentForm({
                         type={c.type === "text" ? "text" : "number"}
                         step={c.type === "money" ? "0.0001" : "1"}
                         inputMode={c.type === "text" ? undefined : "decimal"}
-                        className={c.type === "text" ? undefined : "text-right"}
+                        className={c.type === "text" ? "px-3" : "px-3 text-right"}
                         value={String(l[c.name] ?? "")}
                         onChange={(e) => setCell(l._key, c.name, e.target.value)}
                       />
@@ -246,7 +267,11 @@ export function DocumentForm({
           <Button type="button" variant="ghost" size="sm" onClick={() => setLines((ls) => [...ls, newLine(columns)])}>
             <Plus size={14} /> Add line
           </Button>
-          {totals && <span className="num text-[12.5px] text-graphite">Total RM {total.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>}
+          {totals && (
+            <span className="num text-[12.5px] text-graphite">
+              Total {totalCurrency === "MYR" ? "RM" : totalCurrency} {total.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          )}
         </div>
       </div>
 
