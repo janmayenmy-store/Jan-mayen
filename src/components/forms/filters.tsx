@@ -83,11 +83,26 @@ export function SearchBox({ basePath, params, placeholder = "Search…", name = 
 }
 
 /** Select-based filter kept in the URL. */
-export function SelectFilter({ basePath, params, name, options, label }: { basePath: string; params: Record<string, string | undefined>; name: string; options: { value: string; label: string }[]; label: string }) {
+/** `emptyLabel` names the default when nothing is chosen (default "{label}: all"). */
+export function SelectFilter({
+  basePath,
+  params,
+  name,
+  options,
+  label,
+  emptyLabel,
+}: {
+  basePath: string;
+  params: Record<string, string | undefined>;
+  name: string;
+  options: { value: string; label: string }[];
+  label: string;
+  emptyLabel?: string;
+}) {
   const router = useRouter();
   return (
     <Select aria-label={label} className="!w-auto" value={params[name] ?? ""} onChange={(e) => navigate(router, basePath, params, { [name]: e.target.value || null })}>
-      <option value="">{label}: all</option>
+      <option value="">{emptyLabel ?? `${label}: all`}</option>
       {options.map((o) => (
         <option key={o.value} value={o.value}>
           {o.label}
