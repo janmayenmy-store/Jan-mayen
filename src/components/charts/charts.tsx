@@ -81,11 +81,11 @@ export function TrendChart({
           <YAxis {...axisProps} width={64} tickFormatter={(v) => format(Number(v), fmt, true)} />
           <Tooltip content={<ChartTooltip fmt={fmt} labels={labels} />} cursor={{ stroke: AXIS, strokeWidth: 1 }} />
           {hasPrev && <Legend iconType="plainline" wrapperStyle={{ fontSize: 11, color: AXIS }} formatter={(v) => labels[v as keyof typeof labels]} />}
-          {hasPrev && <Line type="monotone" dataKey="previous" stroke={COMPARE} strokeWidth={2} dot={false} isAnimationActive={false} />}
+          {hasPrev && <Line type="linear" dataKey="previous" stroke={COMPARE} strokeWidth={2} dot={false} isAnimationActive={false} />}
           {area ? (
-            <Area type="monotone" dataKey="value" stroke={INK} strokeWidth={2} fill={INK} fillOpacity={0.06} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+            <Area type="linear" dataKey="value" stroke={INK} strokeWidth={2} fill={INK} fillOpacity={0.06} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
           ) : (
-            <Line type="monotone" dataKey="value" stroke={INK} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+            <Line type="linear" dataKey="value" stroke={INK} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
           )}
         </Chart>
       </ResponsiveContainer>

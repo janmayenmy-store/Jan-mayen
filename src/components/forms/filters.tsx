@@ -38,7 +38,7 @@ export function PeriodFilter({ basePath, params, preset, start, end }: { basePat
     <div className="no-print flex flex-wrap items-center gap-2">
       <Select
         aria-label="Period"
-        className="w-auto"
+        className="!w-auto"
         value={preset}
         onChange={(e) => navigate(router, basePath, params, { period: e.target.value, from: e.target.value === "custom" ? from : null, to: e.target.value === "custom" ? to : null })}
       >
@@ -50,8 +50,8 @@ export function PeriodFilter({ basePath, params, preset, start, end }: { basePat
       </Select>
       {preset === "custom" && (
         <>
-          <Input type="date" aria-label="From" className="w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
-          <Input type="date" aria-label="To" className="w-auto" value={to} onChange={(e) => setTo(e.target.value)} />
+          <Input type="date" aria-label="From" className="!w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <Input type="date" aria-label="To" className="!w-auto" value={to} onChange={(e) => setTo(e.target.value)} />
           <Button size="md" onClick={() => navigate(router, basePath, params, { period: "custom", from, to })}>
             Apply
           </Button>
@@ -83,7 +83,7 @@ export function SearchBox({ basePath, params, placeholder = "Search…", name = 
 export function SelectFilter({ basePath, params, name, options, label }: { basePath: string; params: Record<string, string | undefined>; name: string; options: { value: string; label: string }[]; label: string }) {
   const router = useRouter();
   return (
-    <Select aria-label={label} className="w-auto" value={params[name] ?? ""} onChange={(e) => navigate(router, basePath, params, { [name]: e.target.value || null })}>
+    <Select aria-label={label} className="!w-auto" value={params[name] ?? ""} onChange={(e) => navigate(router, basePath, params, { [name]: e.target.value || null })}>
       <option value="">{label}: all</option>
       {options.map((o) => (
         <option key={o.value} value={o.value}>

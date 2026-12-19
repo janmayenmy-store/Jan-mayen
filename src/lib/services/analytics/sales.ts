@@ -49,6 +49,7 @@ export type SalesSummary = {
   cogs: number;
   grossProfit: number;
   grossMargin: number | null;
+  /** Number of refunds issued in the period (count, not money). */
   refunds: number;
   customers: number;
   newCustomers: number;
