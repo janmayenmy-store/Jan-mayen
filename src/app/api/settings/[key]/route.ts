@@ -17,12 +17,14 @@ export const PUT = route({ permission: "settings.view" }, async ({ params, req, 
   const before = await getSettings(key);
   // The period lock is a finance control: only roles with accounting.lock may move it.
   if (key === "accounting" && (body?.lockDate ?? "") !== (before as { lockDate?: string }).lockDate && !can(user.role, "accounting.lock")) {
-    throw new HttpError(403, "Only Finance or the Super Administrator can change the period lock date");
+    throw new HttpError(403, "Only a Finance Manager, a Director or the Super Administrator can change the period lock date");
   }
   if (!can(user.role, "settings.manage") && !(key === "accounting" && can(user.role, "accounting.lock"))) {
     throw new HttpError(403, "You do not have permission to change settings");
   }
-  const saved = await saveSettings(key, { ...before, ...coerceLike(before as Record<string, unknown>, body ?? {}) }, user.id);
+  // Without settings.manage, a lock-holder may move the lock date and nothing else in the group.
+  const changes = can(user.role, "settings.manage") ? (body ?? {}) : { lockDate: body?.lockDate ?? null };
+  const saved = await saveSettings(key, { ...before, ...coerceLike(before as Record<string, unknown>, changes) }, user.id);
   await audit({ userId: user.id, action: `settings.${key}.update`, entityType: "settings", entityId: key, before, after: saved, ...client });
   return saved;
 });

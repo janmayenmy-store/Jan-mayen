@@ -7,6 +7,7 @@ import { audit } from "@/lib/audit";
 export const POST = route(
   {
     permission: "reports.generate",
+    auditorSafe: true,
     body: z.object({ type: z.enum(["daily", "weekly", "monthly", "custom"]), from: zDate.optional(), to: zDate.optional(), email: z.boolean().default(false) }),
   },
   async ({ user, body, client }) => {

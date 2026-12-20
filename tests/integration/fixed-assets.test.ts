@@ -50,7 +50,7 @@ async function expectNil() {
 
 beforeAll(async () => {
   await resetDatabase();
-  const [u] = await db().insert(schema.users).values({ email: "assets@example.com", name: "Assets", role: "finance", passwordHash: "x" }).returning();
+  const [u] = await db().insert(schema.users).values({ email: "assets@example.com", name: "Assets", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
   const [bank] = await db().select().from(schema.bankAccounts).limit(1);
   bankAccountId = bank.id;

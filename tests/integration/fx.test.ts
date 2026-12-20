@@ -47,7 +47,7 @@ async function invoice(supplierId: string, no: string, date: string, currency: s
 
 beforeAll(async () => {
   await resetDatabase();
-  const [u] = await db().insert(schema.users).values({ email: "p1c@example.com", name: "P1c", role: "finance", passwordHash: "x" }).returning();
+  const [u] = await db().insert(schema.users).values({ email: "p1c@example.com", name: "P1c", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
   const [us] = await db().insert(schema.suppliers).values({ code: "USD1", name: "Example Fabrics Co.", currency: "USD", paymentTermsDays: 30 }).returning();
   usdSupplierId = us.id;

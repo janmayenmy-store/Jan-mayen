@@ -101,7 +101,7 @@ async function receive(opts: { supplier: string; variantId: string; qty: number;
 beforeAll(async () => {
   await resetDatabase();
   setShopifyClientOverride(fake);
-  const [u] = await db().insert(schema.users).values({ email: "p1b@example.com", name: "P1b", role: "finance", passwordHash: "x" }).returning();
+  const [u] = await db().insert(schema.users).values({ email: "p1b@example.com", name: "P1b", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
   const [sup] = await db().insert(schema.suppliers).values({ code: "TEX1", name: "Example Textiles Sdn Bhd", paymentTermsDays: 30 }).returning();
   supplierId = sup.id;

@@ -34,7 +34,9 @@ const updatedAt = () => ts("updated_at").notNull().defaultNow();
 export type Role =
   | "super_admin"
   | "director"
-  | "finance"
+  | "finance_manager"
+  | "accountant"
+  | "auditor"
   | "inventory_manager"
   | "marketing_manager"
   | "operations";

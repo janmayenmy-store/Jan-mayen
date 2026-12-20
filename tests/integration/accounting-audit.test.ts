@@ -134,7 +134,7 @@ const journalCount = async () => Number((await db().execute(sql`SELECT COUNT(*):
 beforeAll(async () => {
   await resetDatabase();
   setShopifyClientOverride(fake);
-  const [u] = await db().insert(schema.users).values({ email: "auditor@example.com", name: "Audit", role: "finance", passwordHash: "x" }).returning();
+  const [u] = await db().insert(schema.users).values({ email: "auditor@example.com", name: "Audit", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
   const [bank] = await db().select().from(schema.bankAccounts).limit(1);
   bankAccountId = bank.id;

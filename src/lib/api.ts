@@ -35,7 +35,15 @@ type Options<BS extends z.ZodType | undefined, QS extends z.ZodType | undefined>
   permission: Permission | Permission[];
   body?: BS;
   query?: QS;
+  /**
+   * A POST that changes no business record (asking the assistant, generating a report file, marking one's own
+   * notifications read), so the read-only Auditor may use it.
+   */
+  auditorSafe?: boolean;
 };
+
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+export const AUDITOR_READ_ONLY = "The Auditor role can read and export records but cannot change anything";
 
 /**
  * Wraps a route handler with authentication, permission checks, input validation and error mapping.
@@ -53,6 +61,8 @@ export function route<BS extends z.ZodType | undefined = undefined, QS extends z
       if (!user) throw new HttpError(401, "Not signed in");
       const needed = Array.isArray(opts.permission) ? opts.permission : [opts.permission];
       if (!needed.every((p) => can(user.role, p))) throw new HttpError(403, "You do not have permission for this action");
+      // Belt and braces: whatever permissions say, the Auditor never changes a record.
+      if (user.role === "auditor" && !READ_METHODS.has(req.method) && !opts.auditorSafe) throw new HttpError(403, AUDITOR_READ_ONLY);
       if (user.mustChangePassword && !req.nextUrl.pathname.startsWith("/api/account")) {
         throw new HttpError(403, "Change your password before continuing");
       }

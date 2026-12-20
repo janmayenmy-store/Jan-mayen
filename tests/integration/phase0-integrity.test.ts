@@ -75,7 +75,7 @@ async function apRow(id: string) {
 beforeAll(async () => {
   await resetDatabase();
   setShopifyClientOverride(fake);
-  const [u] = await db().insert(schema.users).values({ email: "phase0@example.com", name: "Phase 0", role: "finance", passwordHash: "x" }).returning();
+  const [u] = await db().insert(schema.users).values({ email: "phase0@example.com", name: "Phase 0", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
   const [bank] = await db().select().from(schema.bankAccounts).limit(1);
   bankAccountId = bank.id;
@@ -316,7 +316,7 @@ describe("C3: posted journal entries are fixed in the database", () => {
   });
 
   it("only who-posted-it may be cleared (for the users foreign key); it cannot be reassigned", async () => {
-    const [u] = await db().insert(schema.users).values({ email: "other@example.com", name: "Other", role: "finance", passwordHash: "x" }).returning();
+    const [u] = await db().insert(schema.users).values({ email: "other@example.com", name: "Other", role: "accountant", passwordHash: "x" }).returning();
     expect(await dbError(db().execute(sql`UPDATE journal_entries SET created_by = ${u.id} WHERE id = ${entryId}`))).toMatch(/cannot be changed/);
     await db().execute(sql`UPDATE journal_entries SET created_by = NULL WHERE id = ${entryId}`);
     const [row] = await db().select({ createdBy: schema.journalEntries.createdBy }).from(schema.journalEntries).where(eq(schema.journalEntries.id, entryId));

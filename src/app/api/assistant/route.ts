@@ -13,7 +13,7 @@ export const GET = route({ permission: "ai.use" }, async () => assistantStatus()
  * followed by one "done" or "error" event.
  */
 export const POST = route(
-  { permission: "ai.use", body: z.object({ conversationId: z.string().uuid().nullish(), message: z.string().trim().min(1).max(4000) }) },
+  { permission: "ai.use", auditorSafe: true, body: z.object({ conversationId: z.string().uuid().nullish(), message: z.string().trim().min(1).max(4000) }) },
   async ({ req, user, body, client }) => {
     const status = await assistantStatus();
     if (!status.enabled) throw new HttpError(409, "The AI assistant is turned off in Settings.");

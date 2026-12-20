@@ -10,7 +10,7 @@ const GROUPS: { key: SettingsKey; title: string; description: string; fields: Fi
   {
     key: "accounting",
     title: "Accounting",
-    description: "The lock date stops any ledger entry dated on or before it (enforced by the database). Only Finance and the Super Administrator can move it.",
+    description: "The lock date stops any ledger entry dated on or before it (enforced by the database). Only a Finance Manager, a Director or the Super Administrator can move it.",
     fields: [
       { name: "lockDate", label: "Books locked up to and including", type: "date" },
       { name: "financialYearStartMonth", label: "Financial year starts in month (1–12)", type: "number", min: 1, max: 12 },

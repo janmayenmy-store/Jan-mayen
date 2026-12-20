@@ -85,6 +85,13 @@
       "when": 1797748975431,
       "tag": "0011_shopify_gift_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797749507488,
+      "tag": "0012_roles_and_auditor",
+      "breakpoints": true
     }
   ]
 }

@@ -7,7 +7,7 @@ export const GET = route({ permission: "ai.use" }, async ({ user, params }) => {
   return conv;
 });
 
-export const DELETE = route({ permission: "ai.use" }, async ({ user, params }) => {
+export const DELETE = route({ permission: "ai.use", auditorSafe: true }, async ({ user, params }) => {
   if (!(await deleteConversation(user.id, zUuid.parse(params.id)))) throw notFound("Conversation");
   return { ok: true };
 });

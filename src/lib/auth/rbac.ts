@@ -2,8 +2,10 @@ import type { Role } from "@/lib/db/schema";
 
 export const ROLES: { id: Role; label: string; description: string }[] = [
   { id: "super_admin", label: "Super Administrator", description: "Full access including users, integrations and security settings." },
-  { id: "director", label: "Director / Business Owner", description: "Sees every module and report; approves purchases, leave, claims and payroll; cannot manage integrations." },
-  { id: "finance", label: "Finance", description: "Accounting, expenses, supplier payments, financial reports; prepares payroll." },
+  { id: "director", label: "Director / Business Owner", description: "Sees every module and report; approves purchases, payments, journals, leave, claims and payroll with no limit; cannot manage integrations." },
+  { id: "finance_manager", label: "Finance Manager", description: "Everything an Accountant does, plus approving journals, expenses, supplier invoices, payments, purchases and payroll up to an approval limit, and locking periods." },
+  { id: "accountant", label: "Accountant", description: "Prepares journals, expenses, supplier invoices and payments, and prepares payroll. Cannot approve, lock periods or close the books." },
+  { id: "auditor", label: "Auditor", description: "Reads every financial record, report and the audit log, and exports them. Cannot change anything." },
   { id: "inventory_manager", label: "Inventory Manager", description: "Products, stock, warehouses, purchasing and suppliers." },
   { id: "marketing_manager", label: "Marketing Manager", description: "Campaigns, social analytics, customer segments." },
   { id: "operations", label: "Operations Staff", description: "Orders, fulfilment and day-to-day stock movements." },
@@ -35,7 +37,8 @@ export const PERMISSIONS = [
   "social.manage", // CSV imports, follower snapshots, post-product links
   "accounting.view",
   "accounting.manage",
-  "accounting.lock", // lock periods
+  "accounting.approve", // approve journals, expenses, supplier invoices and payments, up to the role's limit
+  "accounting.lock", // lock periods and close the books
   "reports.view",
   "reports.financial",
   "reports.generate",
@@ -61,16 +64,29 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const all = [...PERMISSIONS] as Permission[];
 
+/** Prepares financial documents; approval, period locks and closing belong to other roles. */
+const ACCOUNTANT: Permission[] = [
+  "dashboard.view", "dashboard.financials", "sales.view", "orders.view", "orders.manage", "products.view",
+  "inventory.view", "inventory.valuation", "purchasing.view", "suppliers.view", "suppliers.manage",
+  "customers.view", "marketing.view", "social.view", "accounting.view", "accounting.manage",
+  "reports.view", "reports.financial", "reports.generate", "ai.use", "sync.view", "settings.view",
+  "hr.view", "hr.pii", "payroll.view", "payroll.manage", "self.service",
+];
+
+/** Read and export only. The API refuses every change from this role whatever its permissions say (src/lib/api.ts). */
+const AUDITOR: Permission[] = [
+  "dashboard.view", "dashboard.financials", "sales.view", "orders.view", "products.view", "inventory.view",
+  "inventory.valuation", "purchasing.view", "suppliers.view", "customers.view", "marketing.view", "social.view",
+  "accounting.view", "reports.view", "reports.financial", "reports.generate", "ai.use", "hr.view", "payroll.view",
+  "sync.view", "settings.view", "audit.view",
+];
+
 const MATRIX: Record<Role, Permission[]> = {
   super_admin: all,
   director: all.filter((p) => !["integrations.manage", "users.manage", "settings.manage"].includes(p)),
-  finance: [
-    "dashboard.view", "dashboard.financials", "sales.view", "orders.view", "orders.manage", "products.view",
-    "inventory.view", "inventory.valuation", "purchasing.view", "suppliers.view", "suppliers.manage",
-    "customers.view", "marketing.view", "social.view", "accounting.view", "accounting.manage", "accounting.lock",
-    "reports.view", "reports.financial", "reports.generate", "ai.use", "sync.view", "settings.view",
-    "hr.view", "hr.pii", "payroll.view", "payroll.manage", "self.service",
-  ],
+  finance_manager: [...ACCOUNTANT, "accounting.approve", "accounting.lock", "purchasing.approve", "payroll.approve", "audit.view"],
+  accountant: ACCOUNTANT,
+  auditor: AUDITOR,
   inventory_manager: [
     "dashboard.view", "sales.view", "orders.view", "products.view", "products.manage", "inventory.view",
     "inventory.manage", "inventory.valuation", "inventory.warehouses", "purchasing.view", "purchasing.manage", "suppliers.view",

@@ -42,7 +42,7 @@ export const GET = route({ permission: "dashboard.view" }, async ({ user }) => {
   return { items, unread: items.filter((i) => !i.read).length };
 });
 
-export const POST = route({ permission: "dashboard.view", body: z.object({ all: z.boolean().optional(), ids: z.array(z.number()).optional() }) }, async ({ user, body }) => {
+export const POST = route({ permission: "dashboard.view", auditorSafe: true, body: z.object({ all: z.boolean().optional(), ids: z.array(z.number()).optional() }) }, async ({ user, body }) => {
   let ids = body.ids ?? [];
   if (body.all) {
     const rows = await db()

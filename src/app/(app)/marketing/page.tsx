@@ -113,7 +113,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Se
               under a marketing category, and link each one to its campaign.
             </>
           ) : (
-            "Finance records ad invoices and other marketing costs in Accounting → Expenses, linked to their campaign."
+            "The accountant records ad invoices and other marketing costs in Accounting → Expenses, linked to their campaign."
           )}
         </Notice>
       )}
