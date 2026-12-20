@@ -50,6 +50,7 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   { code: "4020", name: "Sales Discounts", type: "income", subtype: "revenue_contra" },
   { code: "4100", name: "Shipping Income", type: "income", subtype: "shipping_income" },
   { code: "4900", name: "Other Income", type: "income", subtype: "other_income" },
+  { code: "4910", name: "Realised Foreign Exchange Gain / (Loss)", type: "income", subtype: "other_income", description: "Difference between the ringgit booked on a foreign-currency supplier invoice and the ringgit paid to settle it." },
   // Cost of sales
   { code: "5000", name: "Cost of Goods Sold", type: "expense", subtype: "cogs" },
   { code: "5010", name: "Inventory Shrinkage & Write-offs", type: "expense", subtype: "cogs" },
@@ -96,7 +97,11 @@ export const ACC = {
   gatewayFees: "6200",
   shippingExpense: "6100",
   bankCharges: "6800",
+  fxRealised: "4910",
 } as const;
+
+/** Control accounts: each is backed by a subledger and may only be posted by its own documents. */
+export const CONTROL_ACCOUNTS: readonly string[] = ["1100", "1200", "2000", "2100"];
 
 export const EXPENSE_CATEGORIES: { name: string; accountCode: string; isMarketing?: boolean }[] = [
   { name: "Inventory purchases (settles goods received)", accountCode: "2100" },

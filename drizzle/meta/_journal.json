@@ -36,6 +36,27 @@
       "when": 1797688597078,
       "tag": "0004_hr_payroll",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797729414703,
+      "tag": "0005_expense_supplier_invoice",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797729415315,
+      "tag": "0006_ledger_integrity_phase0",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797730160106,
+      "tag": "0007_supplier_payment_fx",
+      "breakpoints": true
     }
   ]
 }

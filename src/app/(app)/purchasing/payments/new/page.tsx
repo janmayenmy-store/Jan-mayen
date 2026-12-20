@@ -23,7 +23,7 @@ export default async function NewPaymentPage({ searchParams }: { searchParams: S
   ]);
   return (
     <Card>
-      <CardHeader title="Record supplier payment" description="Posts Dr 2000 Accounts payable, Cr the bank account. Allocations mark invoices paid or part-paid." />
+      <CardHeader title="Record supplier payment" description="Posts Dr 2000 Accounts payable, Cr the bank account. Allocations mark invoices paid or part-paid; a foreign-currency invoice settled in full posts the exchange difference to 4910." />
       <CardBody>
         {banks.length === 0 ? (
           <Notice tone="caution" title="No bank account">
@@ -33,7 +33,7 @@ export default async function NewPaymentPage({ searchParams }: { searchParams: S
           <PaymentForm
             suppliers={suppliers.map((s) => ({ value: s.value, label: s.label }))}
             banks={banks.map((b) => ({ value: b.value, label: b.masked ? `${b.name} (${b.masked})` : b.name }))}
-            invoices={invoices.map((i) => ({ id: i.id, supplierId: i.supplier_id, internalNo: i.internal_no, supplierInvoiceNo: i.supplier_invoice_no, dueDate: i.due_date, outstanding: Number(i.outstanding) }))}
+            invoices={invoices.map((i) => ({ id: i.id, supplierId: i.supplier_id, internalNo: i.internal_no, supplierInvoiceNo: i.supplier_invoice_no, dueDate: i.due_date, outstanding: Number(i.outstanding), currency: i.currency, foreignTotal: Number(i.total) }))}
             initialSupplier={params.supplier}
             initialInvoice={params.invoice}
             today={localDate()}

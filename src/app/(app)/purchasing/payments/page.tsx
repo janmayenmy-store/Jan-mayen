@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Plus } from "lucide-react";
 import { SelectFilter } from "@/components/forms/filters";
 import { Card, CardBody, EmptyState, LinkButton, Table } from "@/components/ui";
@@ -14,6 +15,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
   const user = await requireUser("accounting.view");
   const params = await readParams(searchParams);
   const [rows, suppliers] = await Promise.all([listPayments({ supplierId: params.supplier }), supplierOptions(false)]);
+  const manage = can(user.role, "accounting.manage");
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -56,7 +58,16 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
                       <td>{p.bank}</td>
                       <td className="text-[12.5px]">{p.invoices ?? <span className="text-mist">None</span>}</td>
                       <td className="r num">{formatMYR(p.amount_myr)}</td>
-                      <td className={unallocated > 0.004 ? "r num text-caution" : "r num"}>{unallocated > 0.004 ? formatMYR(unallocated) : "—"}</td>
+                      <td className={unallocated > 0.004 ? "r num text-caution" : "r num"}>
+                        {unallocated > 0.004 ? formatMYR(unallocated) : "—"}
+                        {unallocated > 0.004 && manage && (
+                          <div>
+                            <Link href={`/purchasing/payments/${p.id}/allocate`} className="text-[11.5px] font-semibold text-ink hover:underline">
+                              Allocate
+                            </Link>
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}

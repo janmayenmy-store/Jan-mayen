@@ -15,6 +15,9 @@ import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { schema, type DbOrTx, type Tx } from "@/lib/db";
 import type { MovementType } from "@/lib/db/schema";
 import { nextNumber } from "@/lib/sequences";
+import { localDate } from "@/lib/dates";
+import { getSettings } from "@/lib/settings";
+import { postShopifyStockDay } from "./stock-posting";
 
 export class InventoryError extends DomainError {}
 
@@ -209,6 +212,16 @@ export async function syncLayersForDelta(tx: Tx, variantId: string, delta: numbe
 
 /* ───────────── Shopify mirror ───────────── */
 
+/** True once Finance has posted the opening stock value (Dr 1200 / Cr 3900). */
+export async function openingInventoryPosted(tx: DbOrTx): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: schema.journalEntries.id })
+    .from(schema.journalEntries)
+    .where(and(eq(schema.journalEntries.sourceType, "opening_inventory"), eq(schema.journalEntries.sourceId, "initial")))
+    .limit(1);
+  return !!row;
+}
+
 export type ShopifyQuantities = { available: number; onHand: number; committed: number; reserved: number; damaged: number; incoming: number };
 
 /**
@@ -230,14 +243,19 @@ export async function applyShopifyLevel(
     return { changed: false }; // an older snapshot arrived late; never overwrite newer data
   }
 
-  const isFirst = !existing?.shopifySyncedAt;
+  // The first level seen is opening stock, valued later by Finance (Accounting → Opening inventory). Once that
+  // opening value is in the ledger, stock first seen afterwards (a new product added in Shopify with units on
+  // hand) is a Shopify-side increase like any other and is posted at cost.
+  const isFirst = !existing?.shopifySyncedAt && !(await openingInventoryPosted(tx));
   const delta = input.q.onHand - (existing?.onHand ?? 0);
   if (delta !== 0) {
-    await recordMovement(tx, {
+    const { cost } = await currentUnitCost(tx, input.variantId);
+    const mv = await recordMovement(tx, {
       variantId: input.variantId,
       warehouseId: input.warehouseId,
       type: isFirst ? "opening" : "shopify_sync",
       quantity: delta,
+      unitCost: cost,
       date: input.updatedAt,
       referenceType: "shopify",
       referenceId: input.inventoryItemId,
@@ -246,6 +264,9 @@ export async function applyShopifyLevel(
       idempotencyKey: `shopify-level:${input.inventoryItemId}:${input.locationId}:${input.updatedAt.toISOString()}:${input.q.onHand}`,
       allowNegative: true,
     });
+    if (mv && !isFirst && (await getSettings("accounting", tx)).autoPostShopify) {
+      await postShopifyStockDay(tx, localDate(input.updatedAt));
+    }
     if (isFirst && delta > 0) {
       // On the first import, orders synced earlier may have taken on-hand below zero (sales of stock the ERP
       // had not seen yet). Only the units Shopify says are on the shelf now become an opening cost layer.

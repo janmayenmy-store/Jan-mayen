@@ -70,6 +70,8 @@ export const SUPPLIER_INVOICE_SCHEMA = z.object({
     .min(1, "Add at least one line"),
 });
 
+const ALLOCATION = z.object({ supplierInvoiceId: z.string().uuid(), amount: z.number().min(0).max(100_000_000), settle: z.boolean().optional() });
+
 export const SUPPLIER_PAYMENT_SCHEMA = z.object({
   supplierId: z.string().uuid("Choose a supplier"),
   paymentDate: reqDate,
@@ -77,5 +79,9 @@ export const SUPPLIER_PAYMENT_SCHEMA = z.object({
   amount: z.number().positive("Enter the amount paid").max(100_000_000),
   reference: optText(80),
   note: optText(500),
-  allocations: z.array(z.object({ supplierInvoiceId: z.string().uuid(), amount: z.number().min(0) })).default([]),
+  allocations: z.array(ALLOCATION).default([]),
+});
+
+export const PAYMENT_ALLOCATE_SCHEMA = z.object({
+  allocations: z.array(ALLOCATION).min(1, "Allocate to at least one invoice"),
 });

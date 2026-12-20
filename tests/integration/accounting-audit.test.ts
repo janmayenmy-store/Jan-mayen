@@ -216,10 +216,10 @@ describe("Accounting engine validation", () => {
       ["2100", 2000, 0],
     ]);
     expect([await bal("1200"), await bal("2100"), await bal("2000")]).toEqual([4000, 0, -2000]);
-    // The same supplier invoice number cannot be entered twice.
-    await expect(createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-0091", invoiceDate: "2026-12-09", lines: [{ description: "Dup", accountCode: "6990", quantity: 1, unitPrice: 1 }] })).rejects.toMatchObject({
-      cause: { code: "23505" },
-    });
+    // The same supplier invoice number cannot be entered twice (checked in the service; a unique index backs it up).
+    await expect(createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-0091", invoiceDate: "2026-12-09", lines: [{ description: "Dup", accountCode: "6990", quantity: 1, unitPrice: 1 }] })).rejects.toThrow(
+      /already recorded as SI-/,
+    );
   });
 
   it("Test 5: RM 1,500 rent paid from the bank debits rental expense", async () => {

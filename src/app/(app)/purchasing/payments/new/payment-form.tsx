@@ -4,11 +4,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Button, Field, Input, Notice, Select } from "@/components/ui";
 import { api, fieldErrors } from "@/lib/client-api";
-
-type OpenInvoice = { id: string; supplierId: string; internalNo: string; supplierInvoiceNo: string; dueDate: string; outstanding: number };
-
-const rm = (n: number) => `RM ${n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const cents = (n: number) => Math.round(n * 100);
+import { AllocationTable, allocationPayload, cents, invalidAllocations, rm, type OpenInvoice } from "../allocation-table";
 
 /** Supplier payment: pick the bank account, enter the amount, allocate it across the supplier's open invoices. */
 export function PaymentForm({
@@ -35,6 +31,7 @@ export function PaymentForm({
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
   const [alloc, setAlloc] = useState<Record<string, string>>(pre ? { [pre.id]: pre.outstanding.toFixed(2) } : {});
+  const [settle, setSettle] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,11 +39,12 @@ export function PaymentForm({
   const mine = useMemo(() => invoices.filter((i) => i.supplierId === supplierId), [invoices, supplierId]);
   const allocated = mine.reduce((a, i) => a + (Number(alloc[i.id]) || 0), 0);
   const unallocated = cents(Number(amount) || 0) - cents(allocated);
-  const overInvoice = mine.filter((i) => cents(Number(alloc[i.id]) || 0) > cents(i.outstanding));
+  const overInvoice = invalidAllocations(mine, alloc, settle);
 
   function chooseSupplier(id: string) {
     setSupplierId(id);
     setAlloc({});
+    setSettle({});
   }
 
   /** Spreads the amount over invoices, oldest due date first. */
@@ -75,7 +73,7 @@ export function PaymentForm({
           amount: Number(amount),
           reference: reference.trim() || null,
           note: note.trim() || null,
-          allocations: mine.filter((i) => Number(alloc[i.id]) > 0).map((i) => ({ supplierInvoiceId: i.id, amount: Number(alloc[i.id]) })),
+          allocations: allocationPayload(mine, alloc, settle),
         },
       });
       router.push(`/purchasing/payments?supplier=${supplierId}`);
@@ -127,50 +125,7 @@ export function PaymentForm({
 
       {supplierId && (
         <div className="overflow-x-auto rounded-[var(--radius-lg)] bg-paper px-2 py-1">
-          <table className="jm-table">
-            <thead>
-              <tr>
-                <th>Invoice</th>
-                <th>Due</th>
-                <th className="text-right">Outstanding</th>
-                <th className="text-right" style={{ width: 150 }}>
-                  Pay now
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {mine.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="py-4 text-center text-[12.5px] text-mist">
-                    No posted, unpaid invoices for this supplier. The payment will be recorded as an advance.
-                  </td>
-                </tr>
-              ) : (
-                mine.map((i) => (
-                  <tr key={i.id}>
-                    <td>
-                      {i.supplierInvoiceNo}
-                      <div className="num text-[11.5px] text-mist">{i.internalNo}</div>
-                    </td>
-                    <td className={i.dueDate < today ? "num font-semibold text-negative" : "num"}>{i.dueDate}</td>
-                    <td className="num text-right">{rm(i.outstanding)}</td>
-                    <td>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        className="text-right"
-                        value={alloc[i.id] ?? ""}
-                        onChange={(e) => setAlloc((a) => ({ ...a, [i.id]: e.target.value }))}
-                        aria-invalid={cents(Number(alloc[i.id]) || 0) > cents(i.outstanding)}
-                        aria-label={`Amount for ${i.supplierInvoiceNo}`}
-                      />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+          <AllocationTable invoices={mine} alloc={alloc} setAlloc={setAlloc} settle={settle} setSettle={setSettle} today={today} emptyText="No posted, unpaid invoices for this supplier. The payment will be recorded as an advance." />
           {mine.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2 text-[12.5px]">
               <span className="flex gap-2">
@@ -188,8 +143,8 @@ export function PaymentForm({
           )}
         </div>
       )}
-      {overInvoice.length > 0 && <p className="text-[12.5px] text-negative">More than outstanding on {overInvoice.map((i) => i.supplierInvoiceNo).join(", ")}.</p>}
-      {unallocated > 0 && mine.length > 0 && <Notice tone="caution">{rm(unallocated / 100)} is not allocated to an invoice. It will be recorded as an advance to the supplier.</Notice>}
+      {overInvoice.length > 0 && <p className="text-[12.5px] text-negative">Check the amount on {overInvoice.map((i) => i.supplierInvoiceNo).join(", ")}: more than outstanding, or too large an exchange difference.</p>}
+      {unallocated > 0 && mine.length > 0 && <Notice tone="caution">{rm(unallocated / 100)} is not allocated to an invoice. It will be held as a credit with the supplier and can be allocated later from the payments list.</Notice>}
 
       {error && (
         <p role="alert" className="text-[12.5px] text-negative">

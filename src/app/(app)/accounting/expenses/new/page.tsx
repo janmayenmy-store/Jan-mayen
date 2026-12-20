@@ -29,7 +29,7 @@ export default async function NewExpensePage() {
         Running costs paid outside purchasing and payroll: ads, subscriptions, rent, courier bills, packaging, professional fees. Link marketing spend to its campaign so ROAS and CPA use it. Stock bought from suppliers goes through Purchasing.
       </Notice>
       <Card>
-        <CardHeader title="Record an expense" description="Posts immediately: Dr the category's account, Cr the bank, cash, payables (unpaid with a supplier) or accrued expenses (unpaid without one)." />
+        <CardHeader title="Record an expense" description="Posts immediately: Dr the category's account, Cr the bank, cash or accrued expenses (unpaid, no supplier). An unpaid bill from a supplier is recorded as a supplier invoice, so it appears in payables and is settled under Purchasing → Payments." />
         <CardBody>
           <EntityForm
             url="/api/accounting/expenses"
@@ -41,7 +41,7 @@ export default async function NewExpensePage() {
               { name: "categoryId", label: "Category", type: "select", required: true, options: categories.map((c) => ({ value: c.value, label: `${c.label}${c.isMarketing ? " · marketing" : ""}` })) },
               { name: "description", label: "Description", required: true, span: 2, placeholder: "e.g. Meta ads, March; Shopify plan" },
               { name: "payee", label: "Payee", placeholder: "Who was paid" },
-              { name: "reference", label: "Reference", placeholder: "Invoice or receipt no." },
+              { name: "reference", label: "Reference", placeholder: "Invoice or receipt no.", hint: "Required for an unpaid bill from a supplier: the supplier's invoice number" },
               { name: "amount", label: "Amount excluding tax (RM)", type: "money", required: true },
               { name: "taxAmount", label: "Tax charged (RM)", type: "money", hint: "SST or service tax on the bill; posted with the expense because it is not recoverable" },
               {
@@ -57,7 +57,7 @@ export default async function NewExpensePage() {
                 ],
               },
               { name: "bankAccountId", label: "Bank account", type: "select", options: banks, hint: "Required for bank and card payments" },
-              { name: "supplierId", label: "Supplier", type: "select", options: suppliers.map((s) => ({ value: s.value, label: s.label })), hint: "Optional; an unpaid expense with a supplier goes to accounts payable" },
+              { name: "supplierId", label: "Supplier", type: "select", options: suppliers.map((s) => ({ value: s.value, label: s.label })), hint: "Optional; an unpaid bill with a supplier becomes a supplier invoice in accounts payable" },
               { name: "campaignId", label: "Campaign", type: "select", options: campaigns, hint: "Optional; counts the spend in that campaign's ROAS and CPA" },
             ]}
           />

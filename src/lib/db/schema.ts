@@ -743,7 +743,14 @@ export const supplierPaymentAllocations = pgTable("supplier_payment_allocations"
   supplierInvoiceId: uuid("supplier_invoice_id")
     .notNull()
     .references(() => supplierInvoices.id),
+  /** Cash applied to the invoice, in ringgit. */
   amountMyr: money("amount_myr").notNull(),
+  /**
+   * When a foreign-currency invoice is settled in full, the ringgit booked on it less the ringgit paid:
+   * positive is a realised exchange gain, negative a loss (posted to 4910). The invoice is credited with
+   * amount + difference.
+   */
+  fxDifferenceMyr: money("fx_difference_myr").notNull().default("0"),
 });
 
 /* ───────────────────────────── Customers & sales ───────────────────────────── */
@@ -1107,11 +1114,17 @@ export const expenses = pgTable(
     campaignId: uuid("campaign_id"),
     orderId: uuid("order_id"),
     reference: text("reference"),
+    /**
+     * An unpaid expense owed to a supplier is recorded as a supplier invoice, so it sits in the payables
+     * subledger and is settled through supplier payments. The expense row keeps the category, campaign and
+     * order links; the ledger entry belongs to the supplier invoice.
+     */
+    supplierInvoiceId: uuid("supplier_invoice_id").references(() => supplierInvoices.id),
     status: text("status").$type<"posted" | "void">().notNull().default("posted"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
-  (t) => [index("expenses_date_idx").on(t.expenseDate), index("expenses_campaign_idx").on(t.campaignId)],
+  (t) => [index("expenses_date_idx").on(t.expenseDate), index("expenses_campaign_idx").on(t.campaignId), index("expenses_supplier_invoice_idx").on(t.supplierInvoiceId)],
 );
 
 export const bankStatementLines = pgTable(

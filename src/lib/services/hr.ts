@@ -8,6 +8,7 @@
 import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema, type DbOrTx } from "@/lib/db";
+import { CONTROL_ACCOUNTS } from "@/lib/db/seed-data";
 import { audit } from "@/lib/audit";
 import { decryptJson, encryptJson } from "@/lib/crypto";
 import { DomainError } from "@/lib/errors";
@@ -578,8 +579,14 @@ export async function createClaim(userId: string, raw: unknown, opts: { selfServ
   return db().transaction(async (tx) => {
     const [emp] = await tx.select().from(schema.employees).where(eq(schema.employees.id, input.employeeId)).limit(1);
     if (!emp) throw new HrError("Employee not found");
-    const [cat] = await tx.select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name }).from(schema.expenseCategories).where(eq(schema.expenseCategories.id, input.categoryId)).limit(1);
+    const [cat] = await tx
+      .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code })
+      .from(schema.expenseCategories)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, schema.expenseCategories.accountId))
+      .where(eq(schema.expenseCategories.id, input.categoryId))
+      .limit(1);
     if (!cat) throw new HrError("Expense category not found");
+    if (CONTROL_ACCOUNTS.includes(cat.code)) throw new HrError(`${cat.name} cannot be claimed by staff: it settles supplier stock through Purchasing`);
     const claimNo = await nextNumber(tx, "CLM");
     const [row] = await tx
       .insert(schema.expenseClaims)

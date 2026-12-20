@@ -34,9 +34,9 @@ const QUEUE_OPTIONS: Record<QueueName, { policy: "standard" | "stately"; retryLi
   "stock-push": { policy: "standard", retryLimit: 3, expireInSeconds: 600 },
 };
 
-export function createBoss(role: "producer" | "worker") {
+export function createBoss(role: "producer" | "worker", connectionString = env().DATABASE_URL) {
   const boss = new PgBoss({
-    connectionString: env().DATABASE_URL,
+    connectionString,
     schema: "pgboss",
     application_name: `jan-mayen-${role}`,
     max: role === "producer" ? 2 : 5,

@@ -8,9 +8,9 @@
  */
 import { createHash } from "node:crypto";
 import Papa from "papaparse";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import { ACC } from "@/lib/db/seed-data";
+import { ACC, CONTROL_ACCOUNTS } from "@/lib/db/seed-data";
 import { DomainError } from "@/lib/errors";
 import { addDays, localDate, periodBounds, type Period } from "@/lib/dates";
 import { fromSen, toSen } from "@/lib/money";
@@ -18,6 +18,7 @@ import { nextNumber } from "@/lib/sequences";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
 import { postEntry, reverseEntry } from "./ledger";
+import { createSupplierInvoiceTx, postSupplierInvoiceTx, PurchasingError, voidSupplierInvoiceTx } from "./purchasing";
 
 export class AccountingError extends DomainError {}
 
@@ -44,6 +45,8 @@ export async function createExpense(userId: string, input: ExpenseInput) {
   if (amountSen <= 0) throw new AccountingError("Enter the expense amount");
   if (taxSen < 0) throw new AccountingError("Tax cannot be negative");
   if ((input.paymentMethod === "bank" || input.paymentMethod === "card") && !input.bankAccountId) throw new AccountingError("Choose the bank or card account it was paid from");
+  const owedToSupplier = input.paymentMethod === "unpaid" && !!input.supplierId;
+  if (owedToSupplier && !input.reference?.trim()) throw new AccountingError("Enter the supplier's invoice number as the reference: an unpaid bill from a supplier is recorded as a supplier invoice");
   return db().transaction(async (tx) => {
     const [cat] = await tx
       .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code })
@@ -52,9 +55,17 @@ export async function createExpense(userId: string, input: ExpenseInput) {
       .where(eq(schema.expenseCategories.id, input.categoryId))
       .limit(1);
     if (!cat) throw new AccountingError("Expense category not found");
-    let creditAccount: string;
+    if (CONTROL_ACCOUNTS.includes(cat.code) && !(cat.code === ACC.grni && owedToSupplier)) {
+      throw new AccountingError(
+        cat.code === ACC.grni
+          ? "Goods received are settled through the supplier's invoice: choose the supplier and \"Not yet paid\" to record it, then pay it under Purchasing → Payments"
+          : `${cat.name} posts to control account ${cat.code}, which only its own documents may change`,
+      );
+    }
+    let creditAccount: string | null;
     if (input.paymentMethod === "cash") creditAccount = ACC.cash;
-    else if (input.paymentMethod === "unpaid") creditAccount = input.supplierId ? ACC.payable : "2300";
+    else if (owedToSupplier) creditAccount = null; // the supplier invoice credits 2000
+    else if (input.paymentMethod === "unpaid") creditAccount = "2300";
     else {
       const [bank] = await tx
         .select({ code: schema.accounts.code })
@@ -67,6 +78,25 @@ export async function createExpense(userId: string, input: ExpenseInput) {
     }
     const expenseNo = await nextNumber(tx, "EXP");
     const totalSen = amountSen + taxSen;
+    let supplierInvoiceId: string | null = null;
+    if (owedToSupplier) {
+      try {
+        const inv = await createSupplierInvoiceTx(tx, userId, {
+          supplierId: input.supplierId!,
+          supplierInvoiceNo: input.reference!.trim(),
+          invoiceDate: input.expenseDate,
+          currency: "MYR",
+          exchangeRate: 1,
+          note: `Recorded from expense ${expenseNo}`,
+          lines: [{ description: `${cat.name}: ${input.description}`, accountCode: cat.code, quantity: 1, unitPrice: amountSen / 100, taxAmount: taxSen / 100 }],
+        });
+        await postSupplierInvoiceTx(tx, inv.id, userId);
+        supplierInvoiceId = inv.id;
+      } catch (e) {
+        if (e instanceof PurchasingError) throw new AccountingError(e.message);
+        throw e;
+      }
+    }
     const [exp] = await tx
       .insert(schema.expenses)
       .values({
@@ -84,21 +114,24 @@ export async function createExpense(userId: string, input: ExpenseInput) {
         campaignId: input.campaignId || null,
         orderId: input.orderId || null,
         reference: input.reference,
+        supplierInvoiceId,
         createdBy: userId,
       })
       .returning();
     // Purchase tax (SST) paid is not recoverable, so it is part of the expense.
-    await postEntry(tx, {
-      date: input.expenseDate,
-      description: `${expenseNo} ${cat.name}: ${input.description}`,
-      sourceType: "expense",
-      sourceId: exp.id,
-      lines: [
-        { account: cat.code, debit: totalSen, supplierId: input.supplierId || null },
-        { account: creditAccount, credit: totalSen, supplierId: input.supplierId || null },
-      ],
-      userId,
-    });
+    if (creditAccount) {
+      await postEntry(tx, {
+        date: input.expenseDate,
+        description: `${expenseNo} ${cat.name}: ${input.description}`,
+        sourceType: "expense",
+        sourceId: exp.id,
+        lines: [
+          { account: cat.code, debit: totalSen, supplierId: input.supplierId || null },
+          { account: creditAccount, credit: totalSen, supplierId: input.supplierId || null },
+        ],
+        userId,
+      });
+    }
     await audit({ userId, action: "accounting.expense.create", entityType: "expense", entityId: exp.id, summary: `${expenseNo} RM ${fromSen(totalSen)} ${cat.name}` }, tx);
     return exp;
   });
@@ -114,24 +147,133 @@ export async function voidExpense(id: string, userId: string, reason: string) {
       .from(schema.journalEntries)
       .where(and(eq(schema.journalEntries.sourceType, "expense"), eq(schema.journalEntries.sourceId, exp.id), eq(schema.journalEntries.sourceEvent, "main")))
       .limit(1);
+    if (exp.supplierInvoiceId) {
+      const [inv] = await tx.select({ status: schema.supplierInvoices.status, paid: schema.supplierInvoices.amountPaidMyr, no: schema.supplierInvoices.internalNo }).from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, exp.supplierInvoiceId)).limit(1);
+      if (inv && toSen(inv.paid) > 0) throw new AccountingError(`Supplier invoice ${inv.no} for this expense has payments allocated; it cannot be voided`);
+      if (inv && inv.status !== "void") await voidSupplierInvoiceTx(tx, exp.supplierInvoiceId, userId, reason || `Expense ${exp.expenseNo} voided`);
+    }
+    // Expenses recorded before supplier bills became supplier invoices carry their own entry.
     if (je) await reverseEntry(tx, je.id, localDate(), userId, reason || "Expense voided");
     await tx.update(schema.expenses).set({ status: "void" }).where(eq(schema.expenses.id, id));
     await audit({ userId, action: "accounting.expense.void", entityType: "expense", entityId: id, summary: `${exp.expenseNo}: ${reason}` }, tx);
   });
 }
 
+/**
+ * Before Phase 0, an unpaid expense owed to a supplier credited 2000 directly, so it never appeared in the
+ * payables subledger and could not be allocated a payment. This gives each such expense a posted supplier
+ * invoice record. No new ledger entry is made: the expense's own entry already credited 2000. Afterwards
+ * the invoice can be paid, or matched to an unallocated payment, under Purchasing.
+ */
+export async function convertLegacySupplierExpenses(userId: string) {
+  return db().transaction(async (tx) => {
+    const legacy = (
+      await tx.execute(sql`
+        SELECT x.id, x.expense_no, x.expense_date, x.supplier_id, x.reference, x.description, x.amount, x.tax_amount, x.total,
+               c.account_id, c.name AS category, s.payment_terms_days
+        FROM expenses x
+        JOIN expense_categories c ON c.id = x.category_id
+        JOIN suppliers s ON s.id = x.supplier_id
+        WHERE x.status = 'posted' AND x.payment_method = 'unpaid' AND x.supplier_id IS NOT NULL AND x.supplier_invoice_id IS NULL
+          AND EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_type = 'expense' AND je.source_id = x.id::text AND je.source_event = 'main')
+        ORDER BY x.expense_date, x.expense_no
+        FOR UPDATE OF x`)
+    ).rows as { id: string; expense_no: string; expense_date: string; supplier_id: string; reference: string | null; description: string; amount: string; tax_amount: string; total: string; account_id: string; category: string; payment_terms_days: number }[];
+    const converted: string[] = [];
+    for (const x of legacy) {
+      let invoiceNo = x.reference?.trim() || x.expense_no;
+      const [dup] = await tx
+        .select({ id: schema.supplierInvoices.id })
+        .from(schema.supplierInvoices)
+        .where(and(eq(schema.supplierInvoices.supplierId, x.supplier_id), eq(schema.supplierInvoices.supplierInvoiceNo, invoiceNo)))
+        .limit(1);
+      if (dup) invoiceNo = `${invoiceNo} (${x.expense_no})`;
+      const internalNo = await nextNumber(tx, "SI");
+      const [inv] = await tx
+        .insert(schema.supplierInvoices)
+        .values({
+          internalNo,
+          supplierInvoiceNo: invoiceNo,
+          supplierId: x.supplier_id,
+          invoiceDate: x.expense_date,
+          dueDate: addDays(x.expense_date, x.payment_terms_days),
+          currency: "MYR",
+          exchangeRate: "1",
+          subtotal: x.amount,
+          taxAmount: x.tax_amount,
+          total: x.total,
+          totalMyr: x.total,
+          status: "posted",
+          note: `Converted from expense ${x.expense_no}; its ledger entry is the expense's`,
+          createdBy: userId,
+        })
+        .returning({ id: schema.supplierInvoices.id });
+      await tx.insert(schema.supplierInvoiceLines).values({ supplierInvoiceId: inv.id, accountId: x.account_id, description: `${x.category}: ${x.description}`, quantity: "1", unitPrice: Number(x.amount).toFixed(4), amount: x.amount });
+      await tx.update(schema.expenses).set({ supplierInvoiceId: inv.id }).where(eq(schema.expenses.id, x.id));
+      converted.push(`${x.expense_no} → ${internalNo}`);
+    }
+    if (converted.length) await audit({ userId, action: "accounting.expense.convert_to_supplier_invoice", entityType: "expense", summary: converted.join(", ") }, tx);
+    return { converted: converted.length };
+  });
+}
+
 /* ───────────────────────────── Manual journals ───────────────────────────── */
 
-export async function createManualJournal(userId: string, input: { date: string; description: string; lines: { accountCode: string; debit?: number; credit?: number; description?: string }[] }) {
-  const lines = input.lines.map((l) => ({ account: l.accountCode, debit: toSen(l.debit ?? 0), credit: toSen(l.credit ?? 0), description: l.description }));
+export type ManualJournalLine = {
+  accountCode: string;
+  debit?: number;
+  credit?: number;
+  description?: string;
+  supplierId?: string | null;
+  customerId?: string | null;
+};
+
+const JOURNAL_BLOCKED: Record<string, string> = {
+  [ACC.inventory]: "Inventory (1200) changes only through stock documents: goods receipts, stock adjustments, stock counts and the Shopify stock sync, so the valuation and the ledger stay equal",
+  [ACC.grni]: "Goods received not invoiced (2100) is cleared by recording the supplier's invoice against the goods receipt",
+};
+
+/**
+ * Manual journal on the management ledger. Lines on payables (2000) or receivables (1100) must name the
+ * supplier or customer and carry a written reason, so the subledgers can include them; inventory and GRNI
+ * cannot be journalled. The database enforces the same rules.
+ */
+export async function createManualJournal(userId: string, input: { date: string; description: string; lines: ManualJournalLine[]; controlReason?: string | null }) {
+  const lines = input.lines.map((l) => ({
+    account: l.accountCode,
+    debit: toSen(l.debit ?? 0),
+    credit: toSen(l.credit ?? 0),
+    description: l.description,
+    supplierId: l.supplierId || null,
+    customerId: l.customerId || null,
+  }));
   if (lines.some((l) => l.debit < 0 || l.credit < 0 || (l.debit > 0 && l.credit > 0))) throw new AccountingError("Each line has either a debit or a credit, not both");
   const dr = lines.reduce((a, l) => a + l.debit, 0);
   const cr = lines.reduce((a, l) => a + l.credit, 0);
   if (dr === 0 || dr !== cr) throw new AccountingError(`Debits (RM ${fromSen(dr)}) must equal credits (RM ${fromSen(cr)})`);
+  for (const l of lines) {
+    if (JOURNAL_BLOCKED[l.account]) throw new AccountingError(JOURNAL_BLOCKED[l.account]);
+    if (l.account === ACC.payable && !l.supplierId) throw new AccountingError("Name the supplier on each accounts payable (2000) line, so the supplier's balance includes it");
+    if (l.account === ACC.receivable && !l.customerId) throw new AccountingError("Name the customer on each accounts receivable (1100) line, so the customer's balance includes it");
+  }
+  const touchesControl = lines.some((l) => CONTROL_ACCOUNTS.includes(l.account));
+  const reason = input.controlReason?.trim() ?? "";
+  if (touchesControl && reason.length < 10) throw new AccountingError("Explain why payables or receivables are being adjusted by journal (at least 10 characters); the reason is kept with the entry and in the audit log");
   return db().transaction(async (tx) => {
+    const supplierIds = [...new Set(lines.map((l) => l.supplierId).filter((x): x is string => !!x))];
+    const customerIds = [...new Set(lines.map((l) => l.customerId).filter((x): x is string => !!x))];
+    if (supplierIds.length) {
+      const found = await tx.select({ id: schema.suppliers.id }).from(schema.suppliers).where(inArray(schema.suppliers.id, supplierIds));
+      if (found.length !== supplierIds.length) throw new AccountingError("A supplier on this journal was not found");
+    }
+    if (customerIds.length) {
+      const found = await tx.select({ id: schema.customers.id }).from(schema.customers).where(inArray(schema.customers.id, customerIds));
+      if (found.length !== customerIds.length) throw new AccountingError("A customer on this journal was not found");
+    }
     const ref = await nextNumber(tx, "MJ");
-    const res = await postEntry(tx, { date: input.date, description: `${ref}: ${input.description}`, sourceType: "manual", sourceId: ref, lines, userId });
-    await audit({ userId, action: "accounting.journal.create", entityType: "journal_entry", entityId: res?.id, summary: `${ref} RM ${fromSen(dr)}` }, tx);
+    const description = touchesControl ? `${ref}: ${input.description} — control account adjustment: ${reason}` : `${ref}: ${input.description}`;
+    const res = await postEntry(tx, { date: input.date, description, sourceType: "manual", sourceId: ref, lines, userId });
+    await audit({ userId, action: touchesControl ? "accounting.journal.control_adjustment" : "accounting.journal.create", entityType: "journal_entry", entityId: res?.id, summary: touchesControl ? `${ref} RM ${fromSen(dr)}; reason: ${reason}` : `${ref} RM ${fromSen(dr)}` }, tx);
     return res;
   });
 }
@@ -373,6 +515,11 @@ export async function bookStatementLine(userId: string, statementLineId: string,
     const bank = await bankGlAccount(s.bankAccountId);
     const amountSen = toSen(s.amount);
     const parts = input.lines.map((l) => ({ code: l.accountCode, sen: toSen(l.amount) }));
+    for (const p of parts) {
+      if (p.code === ACC.payable) throw new AccountingError("Record supplier payments under Purchasing → Payments, then match this statement line to the payment");
+      if (p.code === ACC.receivable) throw new AccountingError("Customer receipts post from Shopify; match this statement line to the gateway payout instead");
+      if (CONTROL_ACCOUNTS.includes(p.code)) throw new AccountingError(`Account ${p.code} is a control account and can only be changed by its own documents`);
+    }
     const sum = parts.reduce((a, p) => a + p.sen, 0);
     if (sum !== amountSen) throw new AccountingError(`The allocation (RM ${fromSen(sum)}) must equal the statement amount (RM ${s.amount})`);
     // Money in: Dr bank, Cr the other accounts. A negative part flips side (e.g. fees deducted from a payout).
@@ -653,6 +800,9 @@ export async function postUnpostedOrders(userId: string, p: Period, limit = 2000
       failed.push({ order: o.order_number, error: err instanceof Error ? err.message : String(err) });
     }
   }
-  await audit({ userId, action: "accounting.orders.post", summary: `${p.start} to ${p.end}: ${posted} posted, ${failed.length} failed` });
-  return { posted, failed };
+  // Stock changes made in Shopify are posted by day; catch up any day that is out of step (all dates).
+  const { postShopifyStockDifferences } = await import("./stock-posting");
+  const stock = await postShopifyStockDifferences(userId);
+  await audit({ userId, action: "accounting.orders.post", summary: `${p.start} to ${p.end}: ${posted} posted, ${failed.length} failed; Shopify stock days posted: ${stock.posted}` });
+  return { posted, failed, stockDaysPosted: stock.posted };
 }

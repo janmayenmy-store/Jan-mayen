@@ -1,0 +1,6 @@
+# HTTPS in front of the ERP (docker compose --profile https). Caddy obtains and renews the certificate for
+# APP_DOMAIN automatically; the domain's DNS must point at this server and ports 80/443 must be open.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

@@ -446,14 +446,35 @@ export async function invoiceLinesFromReceipt(goodsReceiptId: string) {
   return rows.map((r) => ({ description: `${r.product} — ${r.variant}`, accountCode: ACC.grni, quantity: r.l.quantity, unitPrice: Number(r.poLine.unitCost), taxAmount: 0 }));
 }
 
+/** Control accounts a supplier invoice line may not use: stock arrives through goods receipts (2100). */
+const INVOICE_BLOCKED_ACCOUNTS = new Map<string, string>([
+  [ACC.receivable, "is the customer receivables control account"],
+  [ACC.inventory, "is posted only by stock documents; receive the goods and invoice them against 2100"],
+  [ACC.payable, "is the payable itself and is credited automatically"],
+]);
+
 export async function createSupplierInvoice(userId: string, input: SupplierInvoiceInput) {
+  return db().transaction((tx) => createSupplierInvoiceTx(tx, userId, input));
+}
+
+export async function createSupplierInvoiceTx(tx: Tx, userId: string, input: SupplierInvoiceInput) {
   if (!input.lines.length) throw new PurchasingError("Add at least one line");
   if (!input.supplierInvoiceNo.trim()) throw new PurchasingError("Enter the supplier's invoice number");
   const rate = input.exchangeRate ?? 1;
   if (!(rate > 0)) throw new PurchasingError("Enter the exchange rate to MYR");
-  return db().transaction(async (tx) => {
+  for (const l of input.lines) {
+    const why = INVOICE_BLOCKED_ACCOUNTS.get(l.accountCode);
+    if (why) throw new PurchasingError(`Account ${l.accountCode} ${why}`);
+  }
+  {
     const [supplier] = await tx.select().from(schema.suppliers).where(eq(schema.suppliers.id, input.supplierId)).limit(1);
     if (!supplier) throw new PurchasingError("Supplier not found");
+    const [dup] = await tx
+      .select({ internalNo: schema.supplierInvoices.internalNo })
+      .from(schema.supplierInvoices)
+      .where(and(eq(schema.supplierInvoices.supplierId, input.supplierId), eq(schema.supplierInvoices.supplierInvoiceNo, input.supplierInvoiceNo.trim())))
+      .limit(1);
+    if (dup) throw new PurchasingError(`Invoice ${input.supplierInvoiceNo.trim()} from ${supplier.name} is already recorded as ${dup.internalNo}`);
     const accountRows = await tx.select({ id: schema.accounts.id, code: schema.accounts.code, type: schema.accounts.type }).from(schema.accounts).where(inArray(schema.accounts.code, [...new Set(input.lines.map((l) => l.accountCode))]));
     const accountByCode = new Map(accountRows.map((a) => [a.code, a]));
     let subtotalSen = 0;
@@ -493,11 +514,15 @@ export async function createSupplierInvoice(userId: string, input: SupplierInvoi
     await tx.insert(schema.supplierInvoiceLines).values(lineValues.map(({ taxSen: _t, ...v }) => ({ ...v, supplierInvoiceId: inv.id })));
     await audit({ userId, action: "purchasing.invoice.create", entityType: "supplier_invoice", entityId: inv.id, summary: `${internalNo} (${input.supplierInvoiceNo})` }, tx);
     return inv;
-  });
+  }
 }
 
 export async function postSupplierInvoice(id: string, userId: string) {
-  return db().transaction(async (tx) => {
+  return db().transaction((tx) => postSupplierInvoiceTx(tx, id, userId));
+}
+
+export async function postSupplierInvoiceTx(tx: Tx, id: string, userId: string) {
+  {
     const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, id)).for("update").limit(1);
     if (!inv) throw new PurchasingError("Supplier invoice not found");
     if (inv.status !== "draft") throw new PurchasingError("This invoice is already posted");
@@ -525,11 +550,20 @@ export async function postSupplierInvoice(id: string, userId: string) {
     });
     await tx.update(schema.supplierInvoices).set({ status: "posted", updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
     await audit({ userId, action: "purchasing.invoice.post", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo} RM ${inv.totalMyr}` }, tx);
-  });
+  }
 }
 
 export async function voidSupplierInvoice(id: string, userId: string, reason: string) {
   return db().transaction(async (tx) => {
+    const [exp] = await tx.select({ expenseNo: schema.expenses.expenseNo }).from(schema.expenses).where(eq(schema.expenses.supplierInvoiceId, id)).limit(1);
+    if (exp) throw new PurchasingError(`This invoice was recorded from expense ${exp.expenseNo}; void the expense instead so both stay in step`);
+    await voidSupplierInvoiceTx(tx, id, userId, reason);
+  });
+}
+
+/** Voids a supplier invoice and reverses its ledger entry (if it has one). Refused once payments are allocated. */
+export async function voidSupplierInvoiceTx(tx: Tx, id: string, userId: string, reason: string) {
+  {
     const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, id)).for("update").limit(1);
     if (!inv) throw new PurchasingError("Supplier invoice not found");
     if (toSen(inv.amountPaidMyr) > 0) throw new PurchasingError("This invoice has payments allocated; it cannot be voided");
@@ -544,7 +578,7 @@ export async function voidSupplierInvoice(id: string, userId: string, reason: st
     }
     await tx.update(schema.supplierInvoices).set({ status: "void", note: [inv.note, `Void: ${reason}`].filter(Boolean).join(" · "), updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
     await audit({ userId, action: "purchasing.invoice.void", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo}: ${reason}` }, tx);
-  });
+  }
 }
 
 /* ───────────────────────────── Supplier payments ───────────────────────────── */
@@ -556,7 +590,7 @@ export type SupplierPaymentInput = {
   amount: number;
   reference?: string | null;
   note?: string | null;
-  allocations: { supplierInvoiceId: string; amount: number }[];
+  allocations: Allocation[];
 };
 
 export async function createSupplierPayment(userId: string, input: SupplierPaymentInput) {
@@ -572,28 +606,12 @@ export async function createSupplierPayment(userId: string, input: SupplierPayme
       .where(eq(schema.bankAccounts.id, input.bankAccountId))
       .limit(1);
     if (!bank) throw new PurchasingError("Bank account not found");
-    for (const a of input.allocations) {
-      const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, a.supplierInvoiceId)).for("update").limit(1);
-      if (!inv || inv.supplierId !== input.supplierId) throw new PurchasingError("An allocated invoice does not belong to this supplier");
-      if (!["posted", "partially_paid"].includes(inv.status)) throw new PurchasingError(`Invoice ${inv.supplierInvoiceNo} is not open for payment`);
-      const outstanding = toSen(inv.totalMyr) - toSen(inv.amountPaidMyr);
-      if (toSen(a.amount) > outstanding) throw new PurchasingError(`RM ${a.amount.toFixed(2)} is more than the RM ${fromSen(outstanding)} outstanding on ${inv.supplierInvoiceNo}`);
-    }
+    const plans = await planAllocations(tx, input.supplierId, input.allocations);
     const paymentNo = await nextNumber(tx, "PAY");
     const [pay] = await tx
       .insert(schema.supplierPayments)
       .values({ paymentNo, supplierId: input.supplierId, paymentDate: input.paymentDate, bankAccountId: input.bankAccountId, amountMyr: fromSen(amountSen), reference: input.reference, note: input.note, createdBy: userId })
       .returning();
-    for (const a of input.allocations.filter((x) => toSen(x.amount) > 0)) {
-      await tx.insert(schema.supplierPaymentAllocations).values({ paymentId: pay.id, supplierInvoiceId: a.supplierInvoiceId, amountMyr: fromSen(toSen(a.amount)) });
-      const [inv] = await tx
-        .update(schema.supplierInvoices)
-        .set({ amountPaidMyr: sql`${schema.supplierInvoices.amountPaidMyr} + ${fromSen(toSen(a.amount))}::numeric`, updatedAt: new Date() })
-        .where(eq(schema.supplierInvoices.id, a.supplierInvoiceId))
-        .returning();
-      const paid = toSen(inv.amountPaidMyr) >= toSen(inv.totalMyr);
-      await tx.update(schema.supplierInvoices).set({ status: paid ? "paid" : "partially_paid" }).where(eq(schema.supplierInvoices.id, inv.id));
-    }
     await postEntry(tx, {
       date: input.paymentDate,
       description: `Supplier payment ${paymentNo}${input.reference ? ` (${input.reference})` : ""}`,
@@ -605,8 +623,108 @@ export async function createSupplierPayment(userId: string, input: SupplierPayme
       ],
       userId,
     });
+    await applyAllocations(tx, pay, plans, input.paymentDate, userId);
     await audit({ userId, action: "purchasing.payment.create", entityType: "supplier_payment", entityId: pay.id, summary: `${paymentNo} RM ${fromSen(amountSen)} from ${bank.name}` }, tx);
     return pay;
+  });
+}
+
+export type Allocation = {
+  supplierInvoiceId: string;
+  /** Ringgit applied to the invoice. */
+  amount: number;
+  /**
+   * Foreign-currency invoices only: this payment settles the invoice in full. The gap between the ringgit
+   * outstanding and the ringgit paid is posted as a realised exchange gain or loss.
+   */
+  settle?: boolean;
+};
+type AllocationPlan = { supplierInvoiceId: string; amountSen: number; fxSen: number; label: string };
+
+/** An exchange difference above this share of the ringgit outstanding is refused as a likely keying error. */
+const MAX_FX_SHARE = 0.2;
+
+/** Locks each invoice and checks it belongs to the supplier, is open, and can take the amount. */
+async function planAllocations(tx: Tx, supplierId: string, allocations: Allocation[]): Promise<AllocationPlan[]> {
+  const ids = allocations.map((a) => a.supplierInvoiceId);
+  if (new Set(ids).size !== ids.length) throw new PurchasingError("An invoice appears more than once in the allocations");
+  const plans: AllocationPlan[] = [];
+  for (const a of allocations) {
+    const amountSen = toSen(a.amount);
+    if (amountSen < 0) throw new PurchasingError("An allocation cannot be negative");
+    const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, a.supplierInvoiceId)).for("update").limit(1);
+    if (!inv || inv.supplierId !== supplierId) throw new PurchasingError("An allocated invoice does not belong to this supplier");
+    if (!["posted", "partially_paid"].includes(inv.status)) throw new PurchasingError(`Invoice ${inv.supplierInvoiceNo} is not open for payment`);
+    const outstanding = toSen(inv.totalMyr) - toSen(inv.amountPaidMyr);
+    if (a.settle) {
+      if (inv.currency === "MYR") throw new PurchasingError(`Invoice ${inv.supplierInvoiceNo} is in ringgit, so it has no exchange difference to settle`);
+      if (amountSen <= 0) throw new PurchasingError(`Enter the ringgit paid to settle ${inv.supplierInvoiceNo}`);
+      const fxSen = outstanding - amountSen;
+      if (Math.abs(fxSen) > outstanding * MAX_FX_SHARE) {
+        throw new PurchasingError(`RM ${fromSen(amountSen)} against RM ${fromSen(outstanding)} outstanding on ${inv.supplierInvoiceNo} is more than a ${MAX_FX_SHARE * 100}% exchange difference; check the amount, or allocate part and leave the rest open`);
+      }
+      plans.push({ supplierInvoiceId: inv.id, amountSen, fxSen, label: inv.supplierInvoiceNo });
+    } else {
+      if (amountSen > outstanding) throw new PurchasingError(`RM ${a.amount.toFixed(2)} is more than the RM ${fromSen(outstanding)} outstanding on ${inv.supplierInvoiceNo}`);
+      plans.push({ supplierInvoiceId: inv.id, amountSen, fxSen: 0, label: inv.supplierInvoiceNo });
+    }
+  }
+  return plans.filter((p) => p.amountSen > 0);
+}
+
+async function applyAllocations(tx: Tx, pay: { id: string; paymentNo: string; supplierId: string }, plans: AllocationPlan[], date: string, userId: string) {
+  for (const p of plans) {
+    const [row] = await tx
+      .insert(schema.supplierPaymentAllocations)
+      .values({ paymentId: pay.id, supplierInvoiceId: p.supplierInvoiceId, amountMyr: fromSen(p.amountSen), fxDifferenceMyr: fromSen(p.fxSen) })
+      .returning({ id: schema.supplierPaymentAllocations.id });
+    const [inv] = await tx
+      .update(schema.supplierInvoices)
+      .set({ amountPaidMyr: sql`${schema.supplierInvoices.amountPaidMyr} + ${fromSen(p.amountSen + p.fxSen)}::numeric`, updatedAt: new Date() })
+      .where(eq(schema.supplierInvoices.id, p.supplierInvoiceId))
+      .returning();
+    const paid = toSen(inv.amountPaidMyr) >= toSen(inv.totalMyr);
+    await tx.update(schema.supplierInvoices).set({ status: paid ? "paid" : "partially_paid" }).where(eq(schema.supplierInvoices.id, inv.id));
+    if (p.fxSen !== 0) {
+      const gain = p.fxSen > 0;
+      const fx = Math.abs(p.fxSen);
+      await postEntry(tx, {
+        date,
+        description: `Realised exchange ${gain ? "gain" : "loss"} settling ${p.label} (${pay.paymentNo})`,
+        sourceType: "supplier_payment",
+        sourceId: pay.id,
+        sourceEvent: `fx:${row.id}`,
+        lines: gain
+          ? [{ account: ACC.payable, debit: fx, supplierId: pay.supplierId }, { account: ACC.fxRealised, credit: fx }]
+          : [{ account: ACC.fxRealised, debit: fx }, { account: ACC.payable, credit: fx, supplierId: pay.supplierId }],
+        userId,
+        shiftIfLocked: true,
+      });
+    }
+  }
+}
+
+/**
+ * Applies the unallocated part of an earlier payment (an advance, or a payment recorded before its invoice)
+ * to the supplier's open invoices. The payment already debited 2000 in full, so this changes only the
+ * subledger: no ledger entry is posted, and the AP total is the same before and after.
+ */
+export async function allocateSupplierPayment(userId: string, paymentId: string, allocations: Allocation[]) {
+  const wanted = allocations.filter((a) => toSen(a.amount) > 0);
+  if (!wanted.length) throw new PurchasingError("Enter an amount against at least one invoice");
+  return db().transaction(async (tx) => {
+    const [pay] = await tx.select().from(schema.supplierPayments).where(eq(schema.supplierPayments.id, paymentId)).for("update").limit(1);
+    if (!pay) throw new PurchasingError("Supplier payment not found");
+    const [{ allocated }] = (
+      await tx.execute(sql`SELECT COALESCE(SUM(amount_myr), 0) AS allocated FROM supplier_payment_allocations WHERE payment_id = ${paymentId}`)
+    ).rows as { allocated: string }[];
+    const freeSen = toSen(pay.amountMyr) - toSen(allocated);
+    const askSen = wanted.reduce((a, x) => a + toSen(x.amount), 0);
+    if (askSen > freeSen) throw new PurchasingError(`Only RM ${fromSen(freeSen)} of ${pay.paymentNo} is unallocated`);
+    const plans = await planAllocations(tx, pay.supplierId, wanted);
+    await applyAllocations(tx, pay, plans, localDate(), userId);
+    await audit({ userId, action: "purchasing.payment.allocate", entityType: "supplier_payment", entityId: pay.id, summary: `${pay.paymentNo}: RM ${fromSen(askSen)} allocated` }, tx);
+    return { paymentNo: pay.paymentNo, allocated: fromSen(askSen), remaining: fromSen(freeSen - askSen) };
   });
 }
 

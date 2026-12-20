@@ -3,6 +3,10 @@ import { z } from "zod";
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  /** Owner login used by `npm run db:migrate` (falls back to DATABASE_URL). See docs/operations/database-roles.md. */
+  MIGRATION_DATABASE_URL: z.string().optional(),
+  /** Name of the restricted login in DATABASE_URL; db:migrate grants it data privileges only. */
+  DATABASE_APP_ROLE: z.string().optional(),
   /** 32 random bytes, base64. Encrypts integration credentials at rest. Generate: openssl rand -base64 32 */
   APP_ENCRYPTION_KEY: z.string().min(40, "APP_ENCRYPTION_KEY must be 32 bytes base64 (openssl rand -base64 32)"),
   /** Public base URL of the ERP, used for webhook callback URLs and links in emails. */

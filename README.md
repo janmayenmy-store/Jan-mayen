@@ -86,9 +86,13 @@ npm test
 
 ## Hosting
 
-For daily use the ERP should run on a server with HTTPS (needed for Shopify webhooks), PostgreSQL and daily
-backups. Deployment files (Docker) and the operations guide are added in the final phase.
+For daily use the ERP should run on a server with HTTPS (needed for Shopify webhooks). `docker-compose.yml`
+runs PostgreSQL, the app, the background worker, encrypted nightly backups with a monthly restore drill, and an
+optional HTTPS proxy. Start with `docs/operations/deployment.md`.
 
 ## Documentation
 
 - `docs/hr-payroll.md`: HR and payroll, including the status of the Malaysian statutory rates.
+- `docs/operations/deployment.md`: running the ERP on a server with Docker.
+- `docs/operations/backup-restore.md`: backups, restore drills and recovering after a failure.
+- `docs/operations/database-roles.md`: database logins and how posted ledger entries are protected.

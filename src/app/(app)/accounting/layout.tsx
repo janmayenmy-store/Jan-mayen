@@ -9,6 +9,7 @@ const TABS = [
   { href: "/accounting/expenses", label: "Expenses" },
   { href: "/accounting/bank", label: "Bank" },
   { href: "/accounting/receivables", label: "Receivables" },
+  { href: "/accounting/reconciliation", label: "Reconciliation" },
   { href: "/accounting/tax", label: "SST & e-Invoice" },
   { href: "/accounting/accounts", label: "Chart of accounts" },
 ];
