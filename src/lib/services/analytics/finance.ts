@@ -16,6 +16,9 @@ import { db } from "@/lib/db";
 import { accountBalances } from "@/lib/services/ledger";
 import { addDays, periodBounds, type Period } from "@/lib/dates";
 import { getSettings } from "@/lib/settings";
+import { ACC } from "@/lib/db/seed-data";
+
+const RETAINED_EARNINGS = ACC.retainedEarnings;
 
 type Bal = Awaited<ReturnType<typeof accountBalances>>[number];
 export type StatementLine = { code: string; name: string; amount: number };
@@ -187,12 +190,116 @@ export async function cashFlow(p: Period): Promise<CashFlow> {
   };
 }
 
-export async function trialBalance(asOf: string, from?: string) {
-  const bals = await accountBalances(db(), { to: asOf, from });
+/* ─────────────────────────── Reporting basis ───────────────────────────
+ * The ledger has no closing entries: income and expense accounts keep accumulating across years. Reports that
+ * show balances (trial balance, general ledger) present them the conventional way instead:
+ *   - income and expense accounts start each financial year at zero;
+ *   - the profit of earlier financial years is carried in 3200 Retained Earnings, on top of what is posted there.
+ * The totals still balance, because the carried amount is exactly what the income and expense accounts lose.
+ */
+
+export const isProfitAndLoss = (type: string) => type === "income" || type === "expense";
+
+/** First and last day of the financial year that contains `date`. */
+export async function financialYear(date: string): Promise<Period> {
+  const start = await financialYearStart(date);
+  const [y, m] = start.split("-").map(Number);
+  const next = `${y + 1}-${String(m).padStart(2, "0")}-01`;
+  return { start, end: addDays(next, -1) };
+}
+
+/** Net profit (in sen) of everything dated in a range, from the income and expense accounts. */
+export async function profitSen(p: { from?: string; to: string }) {
+  const bals = await accountBalances(db(), p);
+  return -bals.filter((b) => isProfitAndLoss(b.type)).reduce((a, b) => a + b.netSen, 0);
+}
+
+export type ReportingBalance = { code: string; name: string; type: string; subtype: string; netSen: number };
+
+/**
+ * Balances of everything dated up to `lastDay`, presented on the basis of the financial year starting `fyStart`:
+ * income and expense from `fyStart` only, and 3200 including the profit of everything dated before `fyStart`.
+ */
+async function balancesOnBasis(lastDay: string, fyStart: string): Promise<ReportingBalance[]> {
+  const [all, ytd, carried, re] = await Promise.all([
+    accountBalances(db(), { to: lastDay }),
+    lastDay >= fyStart ? accountBalances(db(), { from: fyStart, to: lastDay }) : Promise.resolve([]),
+    profitSen({ to: addDays(fyStart, -1) }),
+    db().execute(sql`SELECT name FROM accounts WHERE code = ${RETAINED_EARNINGS}`),
+  ]);
+  const ytdByCode = new Map(ytd.map((b) => [b.code, b.netSen]));
+  const out: ReportingBalance[] = all.map((b) => ({
+    code: b.code,
+    name: b.name,
+    type: b.type,
+    subtype: b.subtype,
+    netSen: isProfitAndLoss(b.type) ? (ytdByCode.get(b.code) ?? 0) : b.code === RETAINED_EARNINGS ? b.netSen - carried : b.netSen,
+  }));
+  if (carried && !out.some((b) => b.code === RETAINED_EARNINGS)) {
+    const name = (re.rows[0] as { name: string } | undefined)?.name ?? "Retained Earnings";
+    out.push({ code: RETAINED_EARNINGS, name, type: "equity", subtype: "retained_earnings", netSen: -carried });
+    out.sort((x, y) => x.code.localeCompare(y.code));
+  }
+  return out;
+}
+
+/** Balances at the start of `date` (entries dated before it), on the basis of the financial year containing `date`. */
+export async function openingBalances(date: string): Promise<ReportingBalance[]> {
+  return balancesOnBasis(addDays(date, -1), await financialYearStart(date));
+}
+
+/** Balances at the end of `asOf`, on the basis of the financial year containing `asOf`. */
+export async function closingBalances(asOf: string): Promise<ReportingBalance[]> {
+  return balancesOnBasis(asOf, await financialYearStart(asOf));
+}
+
+/** Trial balance at the end of `asOf` on the reporting basis (see above). */
+export async function trialBalance(asOf: string) {
+  const bals = await closingBalances(asOf);
   const rows = bals.map((b) => ({ code: b.code, name: b.name, type: b.type, debit: b.netSen > 0 ? b.netSen / 100 : 0, credit: b.netSen < 0 ? -b.netSen / 100 : 0 }));
   const totalDebit = rows.reduce((a, r) => a + Math.round(r.debit * 100), 0) / 100;
   const totalCredit = rows.reduce((a, r) => a + Math.round(r.credit * 100), 0) / 100;
-  return { asOf, from: from ?? null, rows, totalDebit, totalCredit, balanced: Math.round(totalDebit * 100) === Math.round(totalCredit * 100) };
+  return { asOf, rows, totalDebit, totalCredit, balanced: Math.round(totalDebit * 100) === Math.round(totalCredit * 100) };
+}
+
+export type TrialBalanceRow = { code: string; name: string; type: string; openingSen: number; debitSen: number; creditSen: number; closingSen: number };
+
+/**
+ * Trial balance with opening balance, debits and credits in the period, and closing balance per account.
+ * The period must sit inside one financial year (income and expense accounts restart at each year's first day);
+ * a longer period is cut at the end of the first year and `cutTo` says so.
+ */
+export async function trialBalanceMovements(p: Period) {
+  const fy = await financialYear(p.start);
+  const end = p.end > fy.end ? fy.end : p.end;
+  const [opening, moves] = await Promise.all([openingBalances(p.start), accountBalances(db(), { from: p.start, to: end })]);
+  const byCode = new Map<string, TrialBalanceRow>();
+  for (const b of opening) byCode.set(b.code, { code: b.code, name: b.name, type: b.type, openingSen: b.netSen, debitSen: 0, creditSen: 0, closingSen: b.netSen });
+  for (const m of moves) {
+    const row = byCode.get(m.code) ?? { code: m.code, name: m.name, type: m.type, openingSen: 0, debitSen: 0, creditSen: 0, closingSen: 0 };
+    row.debitSen += m.debitSen;
+    row.creditSen += m.creditSen;
+    row.closingSen = row.openingSen + row.debitSen - row.creditSen;
+    byCode.set(m.code, row);
+  }
+  const rows = [...byCode.values()].filter((r) => r.openingSen || r.debitSen || r.creditSen).sort((a, b) => a.code.localeCompare(b.code));
+  const sum = (f: (r: TrialBalanceRow) => number) => rows.reduce((a, r) => a + f(r), 0);
+  const totals = {
+    openingDebitSen: sum((r) => Math.max(r.openingSen, 0)),
+    openingCreditSen: sum((r) => Math.max(-r.openingSen, 0)),
+    debitSen: sum((r) => r.debitSen),
+    creditSen: sum((r) => r.creditSen),
+    closingDebitSen: sum((r) => Math.max(r.closingSen, 0)),
+    closingCreditSen: sum((r) => Math.max(-r.closingSen, 0)),
+  };
+  return {
+    period: { start: p.start, end },
+    cutTo: end !== p.end ? end : null,
+    financialYear: fy,
+    rows,
+    totals,
+    balanced: totals.openingDebitSen === totals.openingCreditSen && totals.debitSen === totals.creditSen && totals.closingDebitSen === totals.closingCreditSen,
+  };
 }
 
 /**

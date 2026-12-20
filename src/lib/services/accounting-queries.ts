@@ -27,6 +27,13 @@ export const SOURCE_LABEL: Record<string, string> = {
   stocktake: "Stocktake",
   bank_statement: "Bank statement",
   opening_inventory: "Opening inventory",
+  shopify_stock: "Shopify stock change",
+  supplier_credit_note: "Supplier credit note",
+  purchase_return: "Purchase return",
+  fixed_asset: "Fixed asset",
+  depreciation: "Depreciation",
+  fx_revaluation: "Exchange revaluation",
+  year_end_close: "Year-end close",
 };
 
 /**
@@ -42,7 +49,13 @@ export function sourceHref(sourceType: string, sourceId: string | null, orderId:
     case "supplier_invoice":
       return `/purchasing/invoices/${sourceId}`;
     case "supplier_payment":
-      return `/purchasing/payments`;
+      return `/purchasing/payments/${sourceId}`;
+    case "supplier_credit_note":
+      return `/purchasing/credit-notes/${sourceId}`;
+    case "purchase_return":
+      return `/purchasing/returns/${sourceId}`;
+    case "fixed_asset":
+      return `/accounting/assets/${sourceId}`;
     case "expense":
       return `/accounting/expenses?q=${encodeURIComponent(sourceId)}`;
     case "expense_claim":

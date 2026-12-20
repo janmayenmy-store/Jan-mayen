@@ -7,7 +7,14 @@ import PDFDocument from "pdfkit";
 
 export type Format = "text" | "money" | "number" | "percent" | "date" | "datetime" | "integer";
 export type Column = { key: string; label: string; format?: Format; width?: number };
-export type Sheet = { name: string; columns: Column[]; rows: Record<string, unknown>[]; note?: string };
+export type Sheet = {
+  name: string;
+  columns: Column[];
+  rows: Record<string, unknown>[];
+  note?: string;
+  /** Most rows the PDF prints (default 60); the CSV and Excel exports always hold every row. */
+  pdfRows?: number;
+};
 export type Kpi = { label: string; value: number | null; previous?: number | null; format: Format; note?: string };
 export type ReportDoc = {
   title: string;
@@ -128,7 +135,8 @@ export async function toXlsx(doc: Pick<ReportDoc, "title" | "meta" | "sheets" | 
         const v = cellValue(r[c.key], c.format);
         values[c.key] = typeof v === "string" ? safeText(v) : v;
       }
-      ws.addRow(values);
+      const row = ws.addRow(values);
+      if (r.kind === "total" || r.kind === "heading") row.font = { bold: true };
     }
     sheet.columns.forEach((c, i) => {
       const fmt = c.format && XLSX_FORMATS[c.format];
@@ -221,7 +229,8 @@ export function toPdf(doc: ReportDoc): Promise<Buffer> {
         pdf.y += 3;
       };
       drawHeader();
-      for (const r of sheet.rows.slice(0, 60)) {
+      const pdfRows = sheet.pdfRows ?? 60;
+      for (const r of sheet.rows.slice(0, pdfRows)) {
         const texts = cols.map((c) => formatValue(r[c.key], c.format));
         const h = Math.max(...texts.map((t, i) => pdf.font("Helvetica").fontSize(8).heightOfString(t, { width: widths[i] - 4 }))) + 3;
         if (pdf.y + h > bottom()) {
@@ -230,14 +239,15 @@ export function toPdf(doc: ReportDoc): Promise<Buffer> {
         }
         const y = pdf.y;
         let x = left;
+        const face = r.kind === "total" || r.kind === "heading" ? "Helvetica-Bold" : "Helvetica";
         texts.forEach((t, i) => {
-          pdf.fillColor(INK).font("Helvetica").fontSize(8).text(t, x, y, { width: widths[i] - 4, align: cols[i].format && cols[i].format !== "text" ? "right" : "left" });
+          pdf.fillColor(INK).font(face).fontSize(8).text(t, x, y, { width: widths[i] - 4, align: cols[i].format && cols[i].format !== "text" ? "right" : "left" });
           x += widths[i];
         });
         pdf.y = y + h;
       }
       pdf.x = left;
-      if (sheet.rows.length > 60) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(`Showing 60 of ${sheet.rows.length} rows. The Excel export contains all rows.`);
+      if (sheet.rows.length > pdfRows) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(`Showing ${pdfRows} of ${sheet.rows.length} rows. The Excel export contains all rows.`);
       if (sheet.columns.length > 7) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text("Some columns are only in the Excel export.");
       if (sheet.note) pdf.fillColor(MUTED).font("Helvetica-Oblique").fontSize(7.5).text(sheet.note);
       pdf.moveDown(0.9);
