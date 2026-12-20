@@ -22,7 +22,7 @@ export default async function RequisitionPage({ params }: { params: Promise<{ id
   const r = await requisitionDetail(id);
   if (!r) notFound();
   const manage = can(user.role, "purchasing.manage");
-  const approver = manage && can(user.role, "purchasing.approve");
+  const approver = can(user.role, "purchasing.approve");
   const url = `/api/purchasing/requisitions/${id}`;
   const missingSupplier = r.lines.filter((l) => !l.supplier).length;
   const estimate = r.lines.reduce((a, l) => (l.estimatedUnitCost == null ? a : a + l.quantity * Number(l.estimatedUnitCost)), 0);
@@ -44,7 +44,7 @@ export default async function RequisitionPage({ params }: { params: Promise<{ id
               Submit for approval
             </ActionButton>
           )}
-          {approver && (r.status === "draft" || r.status === "submitted") && (
+          {approver && r.status === "submitted" && r.requestedBy !== user.id && (
             <ActionButton url={url} body={{ action: "approve" }} variant="primary">
               Approve
             </ActionButton>
@@ -62,7 +62,9 @@ export default async function RequisitionPage({ params }: { params: Promise<{ id
         </div>
       </div>
 
-      {r.status === "submitted" && !approver && <Notice tone="info">Waiting for a purchasing approver (Director or Super Administrator).</Notice>}
+      {r.status === "submitted" && (!approver || r.requestedBy === user.id) && (
+        <Notice tone="info">Waiting for a purchasing approver (a Finance Manager, a Director or the Super Administrator) other than the person who raised it.</Notice>
+      )}
       {r.status === "approved" && missingSupplier > 0 && (
         <Notice tone="caution" title="Supplier missing">
           {missingSupplier} line{missingSupplier === 1 ? " has" : "s have"} no supplier and no default on the variant or product. Set a preferred supplier on the product, or the conversion will stop and say which items.

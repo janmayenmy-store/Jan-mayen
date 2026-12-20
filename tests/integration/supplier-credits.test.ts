@@ -54,6 +54,8 @@ const fake = new FakeShopifyClient({
 });
 
 let userId: string;
+/** Approves what userId raises: nobody approves their own documents. */
+let approverId: string;
 let supplierId: string;
 let usdSupplierId: string;
 let bankAccountId: string;
@@ -84,7 +86,7 @@ async function receive(opts: { supplier: string; variantId: string; qty: number;
     exchangeRate: opts.rate,
     lines: [{ variantId: opts.variantId, quantity: opts.qty, unitCost: opts.unitCost }],
   });
-  await setPurchaseOrderStatus(po.id, userId, "approve");
+  await setPurchaseOrderStatus(po.id, approverId, "approve");
   const [pl] = await db().select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, po.id));
   const grn = await createGoodsReceipt(userId, {
     purchaseOrderId: po.id,
@@ -103,6 +105,7 @@ beforeAll(async () => {
   setShopifyClientOverride(fake);
   const [u] = await db().insert(schema.users).values({ email: "p1b@example.com", name: "P1b", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
+  [{ id: approverId }] = await db().insert(schema.users).values({ email: "credits-approver@example.com", name: "Approver", role: "finance_manager", passwordHash: "x" }).returning();
   const [sup] = await db().insert(schema.suppliers).values({ code: "TEX1", name: "Example Textiles Sdn Bhd", paymentTermsDays: 30 }).returning();
   supplierId = sup.id;
   const [us] = await db().insert(schema.suppliers).values({ code: "USD1", name: "Example Fabrics Co.", currency: "USD", paymentTermsDays: 30 }).returning();

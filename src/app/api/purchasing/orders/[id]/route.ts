@@ -11,8 +11,10 @@ export const PUT = route({ permission: "purchasing.manage", body: PURCHASE_ORDER
 
 const LABEL = { approve: "Approved.", send: "Marked as sent to the supplier.", cancel: "Cancelled.", close: "Closed. Remaining quantities will not be received." } as const;
 
-export const POST = route({ permission: "purchasing.manage", body: z.object({ action: z.enum(["approve", "send", "cancel", "close"]) }) }, async ({ params, body, user }) => {
+/** Approving needs purchasing.approve (a Finance Manager approves without managing purchasing); the other actions need purchasing.manage. */
+export const POST = route({ permission: "purchasing.view", body: z.object({ action: z.enum(["approve", "send", "cancel", "close"]) }) }, async ({ params, body, user }) => {
   if (body.action === "approve" && !can(user.role, "purchasing.approve")) throw new HttpError(403, "Only a purchasing approver can approve purchase orders");
+  if (body.action !== "approve" && !can(user.role, "purchasing.manage")) throw new HttpError(403, "You do not have permission for this action");
   await setPurchaseOrderStatus(zUuid.parse(params.id), user.id, body.action);
   return { ok: true, message: LABEL[body.action] };
 });

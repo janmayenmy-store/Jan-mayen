@@ -87,7 +87,10 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
                       {c.paidVia === "direct" && <div className="text-[11.5px] text-mist">Paid directly</div>}
                     </td>
                     <td className="r whitespace-nowrap">
-                      {c.status === "submitted" && approve && c.employeeUserId !== user.id && (
+                      {c.status === "submitted" && approve && (c.employeeUserId === user.id || c.createdBy === user.id) && (
+                        <span className="text-[12px] text-mist">{c.employeeUserId === user.id ? "Your claim" : "You recorded it: another approver decides"}</span>
+                      )}
+                      {c.status === "submitted" && approve && c.employeeUserId !== user.id && c.createdBy !== user.id && (
                         <span className="inline-flex gap-1.5">
                           <ActionButton url={`/api/hr/claims/${c.id}`} body={{ action: "approve" }} size="sm" variant="primary">
                             Approve

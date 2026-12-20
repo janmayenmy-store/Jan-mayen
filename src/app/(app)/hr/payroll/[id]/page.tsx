@@ -1,3 +1,4 @@
+import { PREPARING_ACTIONS, preparedBy } from "@/lib/services/segregation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
@@ -29,6 +30,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   if (!run) notFound();
   const manage = can(user.role, "payroll.manage");
   const approver = can(user.role, "payroll.approve");
+  // Whoever created the run or changed its lines does not approve it.
+  const prepared = (await preparedBy(db(), "payroll_run", run.id, [...PREPARING_ACTIONS.payroll_run], [run.createdBy])).has(user.id);
   const [items, ruleSet, blockers, owed, banks, entries] = await Promise.all([
     runItems(id),
     run.ruleSetId ? db().select({ id: schema.statutoryRuleSets.id, name: schema.statutoryRuleSets.name, status: schema.statutoryRuleSets.status }).from(schema.statutoryRuleSets).where(eq(schema.statutoryRuleSets.id, run.ruleSetId)).limit(1).then((r) => r[0]) : Promise.resolve(undefined),
@@ -86,7 +89,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
               </ActionButton>
             </>
           )}
-          {run.status === "draft" && approver && blockers.length === 0 && (
+          {run.status === "draft" && approver && prepared && blockers.length === 0 && <span className="self-center text-[12.5px] text-mist">You prepared this run: another payroll approver approves it</span>}
+          {run.status === "draft" && approver && !prepared && blockers.length === 0 && (
             <ActionButton url={`/api/payroll/runs/${id}`} body={{ action: "approve" }} variant="primary" confirm={`Approve ${run.runNo}? The accrual is posted to the ledger and the figures are frozen.`}>
               Approve & post
             </ActionButton>

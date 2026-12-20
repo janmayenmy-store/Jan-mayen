@@ -1,3 +1,4 @@
+import { PREPARING_ACTIONS, preparedBy } from "@/lib/services/segregation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
@@ -67,6 +68,7 @@ export default async function RuleSetPage({ params }: { params: Promise<{ id: st
   ]);
   const manage = can(user.role, "payroll.manage");
   const approver = can(user.role, "payroll.approve");
+  const prepared = (await preparedBy(db(), "statutory_rule_set", rs.id, [...PREPARING_ACTIONS.statutory_rule_set], [rs.createdBy])).has(user.id);
   const generated = r ? (["socso", "eis", "lindung"] as const).filter((k) => r[k].tableOrigin === "generated") : [];
 
   return (
@@ -215,7 +217,12 @@ export default async function RuleSetPage({ params }: { params: Promise<{ id: st
       )}
 
       <div className="grid gap-5 lg:grid-cols-2">
-        {approver && (
+        {approver && prepared && (
+          <Notice tone="info" title="Verification by someone else">
+            You created or changed this rule set, so another payroll approver (a Finance Manager, a Director or the Super Administrator) checks it against the official documents.
+          </Notice>
+        )}
+        {approver && !prepared && (
           <Card>
             <CardHeader title={rs.status === "verified" ? "Verify again" : "Mark as verified"} description="Record which official documents you compared it with, and their dates. Recorded in the audit log." />
             <CardBody>

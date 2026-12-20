@@ -100,6 +100,8 @@ const fake = new FakeShopifyClient({
 });
 
 let userId: string;
+/** Approves what userId raises: nobody approves their own documents. */
+let approverId: string;
 let bankAccountId: string;
 let supplierId: string;
 
@@ -136,6 +138,7 @@ beforeAll(async () => {
   setShopifyClientOverride(fake);
   const [u] = await db().insert(schema.users).values({ email: "auditor@example.com", name: "Audit", role: "accountant", passwordHash: "x" }).returning();
   userId = u.id;
+  [{ id: approverId }] = await db().insert(schema.users).values({ email: "accounting-approver@example.com", name: "Approver", role: "finance_manager", passwordHash: "x" }).returning();
   const [bank] = await db().select().from(schema.bankAccounts).limit(1);
   bankAccountId = bank.id;
   const [s] = await db().insert(schema.suppliers).values({ code: "TEX1", name: "Example Textiles Sdn Bhd", paymentTermsDays: 30 }).returning();
@@ -202,7 +205,7 @@ describe("Accounting engine validation", () => {
     const [v] = await db().insert(schema.variants).values({ productId: p.id, title: "Indigo / M", color: "Indigo", size: "M", price: "500.00" }).returning();
     const [wh] = await db().select().from(schema.warehouses).where(eq(schema.warehouses.code, "ERP-MAIN"));
     const po = await createPurchaseOrder(userId, { supplierId, orderDate: "2026-12-02", lines: [{ variantId: v.id, quantity: 8, unitCost: 250 }] });
-    await setPurchaseOrderStatus(po.id, userId, "approve");
+    await setPurchaseOrderStatus(po.id, approverId, "approve");
     const [pol] = await db().select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, po.id));
     const grn = await createGoodsReceipt(userId, { purchaseOrderId: po.id, warehouseId: wh.id, receivedDate: "2026-12-08", lines: [{ purchaseOrderLineId: pol.id, quantity: 8 }], charges: [] });
     await postGoodsReceipt(grn.id, userId);

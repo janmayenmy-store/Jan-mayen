@@ -43,7 +43,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Search
       )}
       {approve && pending.length > 0 && (
         <Card>
-          <CardHeader title={`Awaiting approval (${pending.length})`} description="You cannot approve your own requests." />
+          <CardHeader title={`Awaiting approval (${pending.length})`} description="You cannot decide your own requests, or requests you recorded for someone else." />
           <CardBody className="p-0">
             <Table>
               <thead>
@@ -76,8 +76,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Search
                     <td className="r num">{formatNumber(r.days)}</td>
                     <td className="max-w-[260px] text-[12.5px] text-graphite">{r.reason ?? "—"}</td>
                     <td className="r whitespace-nowrap">
-                      {r.employeeUserId === user.id ? (
-                        <span className="text-[12px] text-mist">Your request</span>
+                      {r.employeeUserId === user.id || r.createdBy === user.id ? (
+                        <span className="text-[12px] text-mist">{r.employeeUserId === user.id ? "Your request" : "You recorded it: another approver decides"}</span>
                       ) : (
                         <span className="inline-flex gap-1.5">
                           <ActionButton url={`/api/hr/leave/${r.id}`} body={{ action: "approve" }} size="sm" variant="primary">

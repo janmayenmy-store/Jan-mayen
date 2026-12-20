@@ -28,6 +28,7 @@ import { audit } from "@/lib/audit";
 import { addLayer, expectShopifyChange, recordMovement, totalOnHand } from "./inventory";
 import { pushPending } from "./inventory-ops";
 import { postEntry, reverseEntry } from "./ledger";
+import { PREPARING_ACTIONS, preparedBy } from "./segregation";
 
 export class PurchasingError extends DomainError {}
 
@@ -71,8 +72,12 @@ async function lockRequisition(tx: Tx, id: string) {
 export async function setRequisitionStatus(id: string, userId: string, action: "submit" | "approve" | "reject") {
   return db().transaction(async (tx) => {
     const r = await lockRequisition(tx, id);
-    const allowed: Record<typeof action, string[]> = { submit: ["draft"], approve: ["submitted", "draft"], reject: ["submitted"] };
-    if (!allowed[action].includes(r.status)) throw new PurchasingError(`A ${r.status} requisition cannot be ${action === "submit" ? "submitted" : action + "d"}`);
+    // A requisition is submitted before anyone can approve it, and never approved by the person who raised it.
+    const allowed: Record<typeof action, string[]> = { submit: ["draft"], approve: ["submitted"], reject: ["submitted"] };
+    if (!allowed[action].includes(r.status)) {
+      throw new PurchasingError(action === "approve" && r.status === "draft" ? "Submit the requisition for approval first" : `A ${r.status} requisition cannot be ${action === "submit" ? "submitted" : action + "d"}`);
+    }
+    if (action === "approve" && r.requestedBy === userId) throw new PurchasingError("You raised this requisition, so someone else must approve it");
     const status = action === "submit" ? "submitted" : action === "approve" ? "approved" : "rejected";
     const [u] = await tx
       .update(schema.purchaseRequisitions)
@@ -217,6 +222,9 @@ export async function setPurchaseOrderStatus(id: string, userId: string, action:
     switch (action) {
       case "approve":
         if (po.status !== "draft") throw new PurchasingError("Only draft purchase orders can be approved");
+        if ((await preparedBy(tx, "purchase_order", po.id, [...PREPARING_ACTIONS.purchase_order], [po.createdBy])).has(userId)) {
+          throw new PurchasingError("You created or edited this purchase order, so someone else must approve it");
+        }
         if (lines.some((l) => Number(l.unitCost) <= 0)) throw new PurchasingError("Confirm a unit cost for every line before approving");
         status = "approved";
         break;

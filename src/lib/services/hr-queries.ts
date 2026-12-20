@@ -98,6 +98,7 @@ export async function listLeave(f: { status?: string; employeeId?: string; year?
       status: schema.leaveRequests.status,
       decisionNote: schema.leaveRequests.decisionNote,
       createdAt: schema.leaveRequests.createdAt,
+      createdBy: schema.leaveRequests.createdBy,
     })
     .from(schema.leaveRequests)
     .innerJoin(schema.employees, eq(schema.employees.id, schema.leaveRequests.employeeId))
@@ -128,6 +129,7 @@ export async function listClaims(f: { status?: string; employeeId?: string; limi
       payrollRunId: schema.expenseClaims.payrollRunId,
       runNo: schema.payrollRuns.runNo,
       decisionNote: schema.expenseClaims.decisionNote,
+      createdBy: schema.expenseClaims.createdBy,
     })
     .from(schema.expenseClaims)
     .innerJoin(schema.employees, eq(schema.employees.id, schema.expenseClaims.employeeId))

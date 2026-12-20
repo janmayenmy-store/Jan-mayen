@@ -39,6 +39,8 @@ import { resetDatabase } from "../helpers/db";
 const bal = async (code: string) => ((await accountBalances(db(), { to: "2099-12-31", codes: [code] }))[0]?.netSen ?? 0) / 100;
 
 let userId: string;
+/** Approves what userId raises: nobody approves their own documents. */
+let approverId: string;
 let supplierId: string;
 let freightId: string;
 let warehouseId: string;
@@ -50,6 +52,7 @@ beforeAll(async () => {
   await resetDatabase();
   const [u] = await db().insert(schema.users).values({ email: "buyer@example.com", name: "Buyer", role: "super_admin", passwordHash: "x" }).returning();
   userId = u.id;
+  [{ id: approverId }] = await db().insert(schema.users).values({ email: "purchasing-approver@example.com", name: "Approver", role: "finance_manager", passwordHash: "x" }).returning();
   const [s] = await db().insert(schema.suppliers).values({ code: "SUP1", name: "Atelier Batik Sdn Bhd", paymentTermsDays: 30 }).returning();
   supplierId = s.id;
   const [f] = await db().insert(schema.suppliers).values({ code: "FWD1", name: "Freight Forwarder" }).returning();
@@ -85,7 +88,8 @@ describe("Purchase to pay", () => {
   it("converts an approved requisition into a draft PO for the product's supplier", async () => {
     const r = await createRequisition(userId, { lines: [{ variantId: vA, quantity: 3, estimatedUnitCost: 95 }] });
     await setRequisitionStatus(r.id, userId, "submit");
-    await setRequisitionStatus(r.id, userId, "approve");
+    await expect(setRequisitionStatus(r.id, userId, "approve")).rejects.toThrow(/You raised this requisition/);
+    await setRequisitionStatus(r.id, approverId, "approve");
     const pos = await convertRequisition(r.id, userId);
     expect(pos).toHaveLength(1);
   });
@@ -102,7 +106,7 @@ describe("Purchase to pay", () => {
     });
     poId = po.id;
     await expect(createGoodsReceipt(userId, { purchaseOrderId: poId, warehouseId, receivedDate: "2026-12-08", lines: [], charges: [] })).rejects.toThrow(/at least one line/);
-    await setPurchaseOrderStatus(poId, userId, "approve");
+    await setPurchaseOrderStatus(poId, approverId, "approve");
     const lines = await db().select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, poId));
     const grn = await createGoodsReceipt(userId, {
       purchaseOrderId: poId,

@@ -140,6 +140,7 @@ describe("Leave", () => {
     expect((await leaveBalances(empA, 2026)).find((b) => b.code === "AL")!.available).toBe(6);
     // Two days of unpaid leave in October feed the October payroll.
     const u = await createLeaveRequest(adminId, { employeeId: empA, leaveTypeId: ul.id, startDate: "2026-10-12", endDate: "2026-10-13" });
+    await expect(decideLeave(adminId, u.id, "approved")).rejects.toThrow(/You recorded this leave request/);
     await decideLeave(approverId, u.id, "approved");
   });
 });
@@ -173,6 +174,8 @@ describe("Payroll", () => {
     await importContributionTable(adminId, ruleSetId, "eis", `Upper limit,Employer,Employee\n${rows}`);
     const [rs] = await db().select().from(schema.statutoryRuleSets).where(eq(schema.statutoryRuleSets.id, ruleSetId));
     expect(rs.status).toBe("draft");
+    // Whoever changed the rule set does not verify it.
+    await expect(verifyRuleSet(adminId, ruleSetId, "Checked against test fixtures for the automated suite")).rejects.toThrow(/created or changed this rule set/);
     await verifyRuleSet(approverId, ruleSetId, "Checked against test fixtures for the automated suite");
     await expect(approveRun(approverId, septRunId)).rejects.toThrow(/recalculate/i);
     await recalculateRun(adminId, septRunId);
@@ -181,6 +184,7 @@ describe("Payroll", () => {
   });
 
   it("approves, posts a balanced accrual and freezes the run", async () => {
+    await expect(approveRun(adminId, septRunId)).rejects.toThrow(/You prepared this payroll run/);
     const res = await approveRun(approverId, septRunId);
     expect(res.entryNo).toBeTruthy();
     const [run] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, septRunId));

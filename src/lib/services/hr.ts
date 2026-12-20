@@ -401,6 +401,7 @@ export async function decideLeave(userId: string, id: string, decision: "approve
     if (req.status !== "pending") throw new HrError(`This request is already ${req.status}`);
     const [emp] = await tx.select({ userId: schema.employees.userId, no: schema.employees.employeeNo }).from(schema.employees).where(eq(schema.employees.id, req.employeeId)).limit(1);
     if (emp?.userId === userId) throw new HrError("You cannot decide your own leave request");
+    if (req.createdBy === userId) throw new HrError("You recorded this leave request, so someone else must decide it");
     if (decision === "approved") await assertLeaveMonthOpen(tx, req.employeeId, req.startDate, req.endDate);
     await tx.update(schema.leaveRequests).set({ status: decision, decidedBy: userId, decidedAt: new Date(), decisionNote: note ?? null }).where(eq(schema.leaveRequests.id, id));
     await audit({ userId, action: `hr.leave.${decision === "approved" ? "approve" : "reject"}`, entityType: "leave_request", entityId: id, summary: `${emp?.no} ${req.startDate}–${req.endDate}${note ? `: ${note}` : ""}` }, tx);
@@ -611,6 +612,7 @@ export async function decideClaim(userId: string, id: string, decision: "approve
     if (c.status !== "submitted") throw new HrError(`This claim is already ${c.status}`);
     const [emp] = await tx.select({ userId: schema.employees.userId }).from(schema.employees).where(eq(schema.employees.id, c.employeeId)).limit(1);
     if (emp?.userId === userId) throw new HrError("You cannot approve your own claim");
+    if (c.createdBy === userId) throw new HrError("You recorded this claim, so someone else must decide it");
     await tx.update(schema.expenseClaims).set({ status: decision, decidedBy: userId, decidedAt: new Date(), decisionNote: note ?? null }).where(eq(schema.expenseClaims.id, id));
     await audit({ userId, action: `hr.claim.${decision === "approved" ? "approve" : "reject"}`, entityType: "expense_claim", entityId: id, summary: `${c.claimNo} RM ${c.amount}${note ? `: ${note}` : ""}` }, tx);
   });

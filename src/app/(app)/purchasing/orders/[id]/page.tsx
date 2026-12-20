@@ -1,3 +1,5 @@
+import { db } from "@/lib/db";
+import { PREPARING_ACTIONS, preparedBy } from "@/lib/services/segregation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, FileDown, Pencil } from "lucide-react";
@@ -23,7 +25,9 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   if (!d) notFound();
   const { po, supplier, lines } = d;
   const manage = can(user.role, "purchasing.manage");
-  const approver = can(user.role, "purchasing.approve") && manage;
+  // Whoever created or edited the order does not approve it.
+  const prepared = (await preparedBy(db(), "purchase_order", po.id, [...PREPARING_ACTIONS.purchase_order], [po.createdBy])).has(user.id);
+  const approver = can(user.role, "purchasing.approve") && !prepared;
   const open = ["approved", "sent", "partially_received"].includes(po.status);
   const receivedAny = lines.some((l) => l.quantityReceived > 0);
   const url = `/api/purchasing/orders/${id}`;
@@ -92,7 +96,11 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {missingCost} line{missingCost === 1 ? " has" : "s have"} no unit cost. Edit the order and enter the supplier&apos;s price before it can be approved.
         </Notice>
       )}
-      {po.status === "draft" && missingCost === 0 && !approver && <Notice tone="info">Waiting for approval by a Director or Super Administrator.</Notice>}
+      {po.status === "draft" && missingCost === 0 && !approver && (
+        <Notice tone="info">
+          {prepared ? "You created or edited this order, so another approver must approve it" : "Waiting for approval"}: a Finance Manager, a Director or the Super Administrator who did not prepare it.
+        </Notice>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-3 lg:items-start">
         <Card className="lg:col-span-2">

@@ -21,6 +21,7 @@ import { getSettings } from "@/lib/settings";
 import { postEntry, reverseEntry } from "../ledger";
 import { bankLedgerCode, unpaidLeaveDaysInMonth } from "../hr";
 import { RULES_SCHEMA, ageOn, computeItem, daysInMonth, employedDaysInMonth, type EmployeeStatutoryProfile, type PayLine, type StatutoryRules } from "./statutory";
+import { PREPARING_ACTIONS, preparedBy } from "../segregation";
 
 export class PayrollError extends DomainError {}
 
@@ -585,6 +586,9 @@ export async function approvalBlockers(tx: DbOrTx, run: Run): Promise<string[]> 
 export async function approveRun(userId: string, runId: string) {
   return db().transaction(async (tx) => {
     const run = await lockDraft(tx, runId);
+    if ((await preparedBy(tx, "payroll_run", run.id, [...PREPARING_ACTIONS.payroll_run], [run.createdBy])).has(userId)) {
+      throw new PayrollError("You prepared this payroll run (created it, or added, removed or overrode lines), so someone else must approve it");
+    }
     const blockers = await approvalBlockers(tx, run);
     if (blockers.length) throw new PayrollError(blockers.join(". "));
     // Year-to-date figures or employee details may have changed since the last calculation.
@@ -792,6 +796,9 @@ export async function verifyRuleSet(userId: string, id: string, note: string) {
   return db().transaction(async (tx) => {
     const [rs] = await tx.select().from(schema.statutoryRuleSets).where(eq(schema.statutoryRuleSets.id, id)).for("update").limit(1);
     if (!rs) throw new PayrollError("Rule set not found");
+    if ((await preparedBy(tx, "statutory_rule_set", rs.id, [...PREPARING_ACTIONS.statutory_rule_set], [rs.createdBy])).has(userId)) {
+      throw new PayrollError("You created or changed this rule set, so someone else must verify it against the official documents");
+    }
     const rules = parseRules(rs.rules);
     const generated = [rules.socso, rules.eis, rules.lindung].filter((t) => t.tableOrigin === "generated").length;
     await tx.update(schema.statutoryRuleSets).set({ status: "verified", verifiedBy: userId, verifiedAt: new Date(), verificationNote: note.trim() }).where(eq(schema.statutoryRuleSets.id, id));
