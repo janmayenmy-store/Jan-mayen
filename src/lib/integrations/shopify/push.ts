@@ -26,6 +26,8 @@ const REASONS: Record<string, string> = {
   transfer_in: "movement_received",
   transfer_out: "movement_created",
   opening: "correction",
+  // Shopify has no "returned to vendor" reason; the movement number in the reference identifies the return.
+  purchase_return: "correction",
 };
 
 type AdjustResult = { inventoryAdjustQuantities: { inventoryAdjustmentGroup: { id: string } | null; userErrors: { field: string[] | null; message: string; code: string | null }[] } };

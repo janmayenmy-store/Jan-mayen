@@ -212,6 +212,70 @@ export async function syncLayersForDelta(tx: Tx, variantId: string, delta: numbe
 
 /* ───────────── Shopify mirror ───────────── */
 
+export type ExpectedChangeInput = {
+  variantId: string;
+  warehouseId: string;
+  /** Signed units Shopify has yet to move: positive for a receipt, negative for a return. */
+  quantity: number;
+  unitCost: number | null;
+  sourceType: "grn" | "purchase_return";
+  sourceId: string;
+  referenceNo: string;
+};
+
+/**
+ * Records units a document has already costed and posted at a Shopify location in mirror mode, so the sync
+ * can recognise Shopify's matching change instead of valuing it a second time.
+ */
+export async function expectShopifyChange(tx: Tx, input: ExpectedChangeInput) {
+  if (!Number.isInteger(input.quantity) || input.quantity === 0) return;
+  await tx.insert(schema.shopifyExpectedChanges).values({
+    variantId: input.variantId,
+    warehouseId: input.warehouseId,
+    quantity: input.quantity,
+    originalQuantity: input.quantity,
+    unitCost: input.unitCost == null ? null : input.unitCost.toFixed(4),
+    sourceType: input.sourceType,
+    sourceId: input.sourceId,
+    referenceNo: input.referenceNo,
+  });
+}
+
+/**
+ * Matches an on-hand change seen in Shopify against expected changes moving the same way, oldest first.
+ * Returns the matched parts (each recorded against its document) and the change left unexplained.
+ */
+async function takeExpectedChanges(tx: Tx, variantId: string, warehouseId: string, delta: number) {
+  const taken: { row: typeof schema.shopifyExpectedChanges.$inferSelect; quantity: number }[] = [];
+  if (delta === 0) return { taken, rest: 0 };
+  const sign = Math.sign(delta);
+  const open = await tx
+    .select()
+    .from(schema.shopifyExpectedChanges)
+    .where(
+      and(
+        eq(schema.shopifyExpectedChanges.variantId, variantId),
+        eq(schema.shopifyExpectedChanges.warehouseId, warehouseId),
+        sign > 0 ? gt(schema.shopifyExpectedChanges.quantity, 0) : sql`${schema.shopifyExpectedChanges.quantity} < 0`,
+      ),
+    )
+    .orderBy(asc(schema.shopifyExpectedChanges.createdAt), asc(schema.shopifyExpectedChanges.id))
+    .for("update");
+  let rest = delta;
+  for (const row of open) {
+    if (rest === 0) break;
+    const q = sign > 0 ? Math.min(row.quantity, rest) : Math.max(row.quantity, rest);
+    taken.push({ row, quantity: q });
+    rest -= q;
+    const left = row.quantity - q;
+    await tx
+      .update(schema.shopifyExpectedChanges)
+      .set({ quantity: left, settledAt: left === 0 ? new Date() : null })
+      .where(eq(schema.shopifyExpectedChanges.id, row.id));
+  }
+  return { taken, rest };
+}
+
 /** True once Finance has posted the opening stock value (Dr 1200 / Cr 3900). */
 export async function openingInventoryPosted(tx: DbOrTx): Promise<boolean> {
   const [row] = await tx
@@ -247,7 +311,36 @@ export async function applyShopifyLevel(
   // opening value is in the ledger, stock first seen afterwards (a new product added in Shopify with units on
   // hand) is a Shopify-side increase like any other and is posted at cost.
   const isFirst = !existing?.shopifySyncedAt && !(await openingInventoryPosted(tx));
-  const delta = input.q.onHand - (existing?.onHand ?? 0);
+  let delta = input.q.onHand - (existing?.onHand ?? 0);
+  if (delta !== 0 && !isFirst) {
+    // Units a cost-only receipt or return has already costed and posted: record them against that document,
+    // with no further ledger value, and treat only what is left as a Shopify-side change.
+    const { taken, rest } = await takeExpectedChanges(tx, input.variantId, input.warehouseId, delta);
+    for (const t of taken) {
+      const receipt = t.row.sourceType === "grn";
+      await recordMovement(tx, {
+        variantId: input.variantId,
+        warehouseId: input.warehouseId,
+        type: receipt ? "purchase_receipt" : "purchase_return",
+        quantity: t.quantity,
+        unitCost: t.row.unitCost == null ? null : Number(t.row.unitCost),
+        date: input.updatedAt,
+        referenceType: t.row.sourceType,
+        referenceId: t.row.sourceId,
+        referenceNo: t.row.referenceNo,
+        note: receipt ? `Received in Shopify against ${t.row.referenceNo} (costed when the receipt was posted)` : `Removed in Shopify for ${t.row.referenceNo} (costed when the return was posted)`,
+        source: "shopify",
+        idempotencyKey: `shopify-expected:${t.row.id}:${input.updatedAt.toISOString()}:${input.q.onHand}`,
+        allowNegative: true,
+      });
+      if (receipt) {
+        await addLayer(tx, { variantId: input.variantId, quantity: t.quantity, unitCost: t.row.unitCost == null ? null : Number(t.row.unitCost), receivedAt: input.updatedAt, sourceType: "grn", sourceId: t.row.sourceId });
+      } else {
+        await consumeLayers(tx, input.variantId, -t.quantity);
+      }
+    }
+    delta = rest;
+  }
   if (delta !== 0) {
     const { cost } = await currentUnitCost(tx, input.variantId);
     const mv = await recordMovement(tx, {

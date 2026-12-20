@@ -124,6 +124,7 @@ export default async function ReconciliationPage() {
                   <th>Supplier</th>
                   <th className="r">Open invoices</th>
                   <th className="r">Unallocated payments</th>
+                  <th className="r">Unused credit notes</th>
                   <th className="r">Manual</th>
                   <th className="r">Older expenses</th>
                   <th className="r">Ledger</th>
@@ -136,6 +137,7 @@ export default async function ReconciliationPage() {
                     <td>{r.supplierId ? <Link href={`/purchasing/payments?supplier=${r.supplierId}`} className="font-semibold hover:underline">{r.supplier}</Link> : <span className="text-negative">{r.supplier}</span>}</td>
                     <td className="r num">{rm(r.openInvoicesSen)}</td>
                     <td className="r num">{r.unallocatedSen ? rm(-r.unallocatedSen) : "—"}</td>
+                    <td className="r num">{r.unappliedCreditSen ? rm(-r.unappliedCreditSen) : "—"}</td>
                     <td className="r num">{r.manualSen ? rm(r.manualSen) : "—"}</td>
                     <td className="r num">{r.legacyExpenseSen ? rm(r.legacyExpenseSen) : "—"}</td>
                     <td className="r num">{rm(r.glSen)}</td>

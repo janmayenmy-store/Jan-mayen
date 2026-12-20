@@ -85,6 +85,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
               Enter supplier invoice
             </LinkButton>
           )}
+          {manage && grn.status === "posted" && (
+            <LinkButton href={`/purchasing/returns/new?receipt=${id}`}>Return goods</LinkButton>
+          )}
         </div>
       </div>
 

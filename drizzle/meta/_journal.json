@@ -64,6 +64,13 @@
       "when": 1797740010658,
       "tag": "0008_fixed_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797741507300,
+      "tag": "0009_supplier_credits_returns",
+      "breakpoints": true
     }
   ]
 }

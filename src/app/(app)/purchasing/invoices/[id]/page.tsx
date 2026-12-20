@@ -9,6 +9,7 @@ import { formatDate, localDate } from "@/lib/dates";
 import { formatMoney, formatMYR, formatNumber } from "@/lib/money";
 import { label } from "@/lib/status";
 import { invoiceDetail } from "@/lib/services/purchasing-queries";
+import { creditsOnInvoice } from "@/lib/services/supplier-credits-queries";
 import { invoiceTone } from "../../tones";
 
 export const metadata = { title: "Supplier invoice" };
@@ -17,7 +18,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const user = await requireUser("purchasing.view");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const d = await invoiceDetail(id);
+  const [d, credits] = await Promise.all([invoiceDetail(id), creditsOnInvoice(id)]);
   if (!d) notFound();
   const { inv, supplier, lines } = d;
   const manage = can(user.role, "accounting.manage");
@@ -54,6 +55,9 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
             <LinkButton href={`/purchasing/payments/new?supplier=${supplier.id}&invoice=${id}`} variant="primary">
               Record payment
             </LinkButton>
+          )}
+          {manage && inv.status !== "draft" && inv.status !== "void" && (
+            <LinkButton href={`/purchasing/credit-notes/new?invoice=${id}`}>Record credit note</LinkButton>
           )}
           {manage && inv.status !== "void" && Number(inv.amountPaidMyr) === 0 && (
             <ActionButton url={url} body={{ action: "void" }} prompt={inv.status === "draft" ? "Reason for voiding this draft" : "Reason for voiding (the ledger entry will be reversed)"} variant="danger">
@@ -111,7 +115,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               )}
               {inv.status !== "draft" && inv.status !== "void" && (
                 <>
-                  <dt className="text-graphite">Paid</dt>
+                  <dt className="text-graphite">Paid or credited</dt>
                   <dd className="num text-right">{formatMYR(inv.amountPaidMyr)}</dd>
                   <dt className="font-semibold text-ink">Outstanding</dt>
                   <dd className={overdue ? "num text-right font-semibold text-negative" : "num text-right font-semibold"}>{formatMYR(outstanding)}</dd>
@@ -135,9 +139,9 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="Payments" />
-            <CardBody className={d.payments.length ? "p-0" : undefined}>
-              {d.payments.length === 0 ? (
+            <CardHeader title="Payments and credits" />
+            <CardBody className={d.payments.length || credits.length ? "p-0" : undefined}>
+              {d.payments.length === 0 && credits.length === 0 ? (
                 <p className="text-[12.5px] text-mist">No payments allocated.</p>
               ) : (
                 <Table>
@@ -152,6 +156,19 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
                           </div>
                         </td>
                         <td className="r num">{formatMYR(p.amount)}</td>
+                      </tr>
+                    ))}
+                    {credits.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <Link href={`/purchasing/credit-notes/${c.credit_note_id}`} className="font-semibold hover:underline">
+                            Credit {c.supplier_credit_note_no}
+                          </Link>
+                          <div className="num text-[11.5px] text-mist">
+                            {c.credit_no} · {formatDate(c.applied_date)}
+                          </div>
+                        </td>
+                        <td className="r num">{formatMYR(c.amount_myr)}</td>
                       </tr>
                     ))}
                   </tbody>

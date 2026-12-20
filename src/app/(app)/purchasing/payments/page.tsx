@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { SelectFilter } from "@/components/forms/filters";
-import { Card, CardBody, EmptyState, LinkButton, Table } from "@/components/ui";
+import { ActionButton } from "@/components/forms/action-button";
+import { Badge, Card, CardBody, EmptyState, LinkButton, Table } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 import { formatDate } from "@/lib/dates";
@@ -40,23 +41,31 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
                   <th>Invoices settled</th>
                   <th className="r">Amount</th>
                   <th className="r">Unallocated</th>
+                  {manage && <th aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((p) => {
-                  const unallocated = Number(p.amount_myr) - Number(p.allocated);
+                  const isVoid = p.status === "void";
+                  const unallocated = isVoid ? 0 : Number(p.amount_myr) - Number(p.allocated);
                   return (
-                    <tr key={p.id}>
+                    <tr key={p.id} className={isVoid ? "opacity-60" : undefined}>
                       <td>
-                        <span className="num font-semibold">{p.payment_no}</span>
+                        <span className={isVoid ? "num font-semibold line-through" : "num font-semibold"}>{p.payment_no}</span>
+                        {isVoid && (
+                          <Badge tone="neutral" className="ml-2">
+                            Void
+                          </Badge>
+                        )}
                         <div className="text-[11.5px] text-mist">
                           {formatDate(p.payment_date)}
                           {p.reference ? ` · ${p.reference}` : ""}
                         </div>
+                        {isVoid && p.void_reason && <div className="text-[11.5px] text-mist">Void: {p.void_reason}</div>}
                       </td>
                       <td>{p.supplier}</td>
                       <td>{p.bank}</td>
-                      <td className="text-[12.5px]">{p.invoices ?? <span className="text-mist">None</span>}</td>
+                      <td className="text-[12.5px]">{isVoid ? <span className="text-mist">Reopened</span> : (p.invoices ?? <span className="text-mist">None</span>)}</td>
                       <td className="r num">{formatMYR(p.amount_myr)}</td>
                       <td className={unallocated > 0.004 ? "r num text-caution" : "r num"}>
                         {unallocated > 0.004 ? formatMYR(unallocated) : "—"}
@@ -68,6 +77,20 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
                           </div>
                         )}
                       </td>
+                      {manage && (
+                        <td className="r">
+                          {!isVoid && (
+                            <ActionButton
+                              url={`/api/purchasing/payments/${p.id}/void`}
+                              size="sm"
+                              variant="ghost"
+                              prompt={`Void ${p.payment_no}? The bank entry is reversed and the invoices it paid are reopened. Reason:`}
+                            >
+                              Void
+                            </ActionButton>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

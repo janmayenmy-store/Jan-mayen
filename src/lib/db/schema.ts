@@ -415,7 +415,8 @@ export type MovementType =
   | "stocktake"
   | "damage"
   | "write_off"
-  | "shopify_sync";
+  | "shopify_sync"
+  | "purchase_return";
 
 export const stockMovements = pgTable(
   "stock_movements",
@@ -731,6 +732,11 @@ export const supplierPayments = pgTable("supplier_payments", {
   amountMyr: money("amount_myr").notNull(),
   reference: text("reference"),
   note: text("note"),
+  /** A void payment's entry is reversed and its allocations no longer count against the invoices. */
+  status: text("status").$type<"posted" | "void">().notNull().default("posted"),
+  voidedAt: ts("voided_at"),
+  voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "set null" }),
+  voidReason: text("void_reason"),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
@@ -752,6 +758,139 @@ export const supplierPaymentAllocations = pgTable("supplier_payment_allocations"
    */
   fxDifferenceMyr: money("fx_difference_myr").notNull().default("0"),
 });
+
+/* Supplier credit notes and purchase returns */
+
+/** Goods sent back to a supplier from a posted goods receipt. */
+export const purchaseReturns = pgTable("purchase_returns", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  returnNo: text("return_no").notNull().unique(),
+  supplierId: uuid("supplier_id")
+    .notNull()
+    .references(() => suppliers.id),
+  goodsReceiptId: uuid("goods_receipt_id")
+    .notNull()
+    .references(() => goodsReceipts.id),
+  warehouseId: uuid("warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  returnDate: date("return_date").notNull(),
+  status: text("status").$type<"draft" | "posted" | "cancelled">().notNull().default("draft"),
+  reason: text("reason").notNull(),
+  note: text("note"),
+  /** Posted from a Shopify location in mirror mode: cost and ledger only; the units leave when Shopify is updated. */
+  costOnly: boolean("cost_only").notNull().default(false),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  postedBy: uuid("posted_by").references(() => users.id, { onDelete: "set null" }),
+  postedAt: ts("posted_at"),
+  createdAt: createdAt(),
+});
+
+export const purchaseReturnLines = pgTable("purchase_return_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  purchaseReturnId: uuid("purchase_return_id")
+    .notNull()
+    .references(() => purchaseReturns.id, { onDelete: "cascade" }),
+  goodsReceiptLineId: uuid("goods_receipt_line_id")
+    .notNull()
+    .references(() => goodsReceiptLines.id),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => variants.id),
+  quantity: integer("quantity").notNull(),
+  /** The supplier's price in MYR from the goods receipt: what the supplier is expected to credit. */
+  unitCostMyr: unitCost("unit_cost_myr").notNull(),
+  /** Average cost the units left inventory at, set when the return is posted. */
+  unitAvgCost: unitCost("unit_avg_cost"),
+});
+
+export const supplierCreditNotes = pgTable(
+  "supplier_credit_notes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    creditNo: text("credit_no").notNull().unique(),
+    supplierCreditNoteNo: text("supplier_credit_note_no").notNull(),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id),
+    supplierInvoiceId: uuid("supplier_invoice_id").references(() => supplierInvoices.id, { onDelete: "set null" }),
+    purchaseReturnId: uuid("purchase_return_id").references(() => purchaseReturns.id, { onDelete: "set null" }),
+    creditDate: date("credit_date").notNull(),
+    currency: text("currency").notNull().default("MYR"),
+    exchangeRate: numeric("exchange_rate", { precision: 14, scale: 6 }).notNull().default("1"),
+    subtotal: money("subtotal").notNull(),
+    taxAmount: money("tax_amount").notNull().default("0"),
+    total: money("total").notNull(),
+    totalMyr: money("total_myr").notNull(),
+    /** Ringgit applied to invoices or refunded by the supplier. */
+    amountAppliedMyr: money("amount_applied_myr").notNull().default("0"),
+    status: text("status").$type<"draft" | "posted" | "partially_applied" | "applied" | "void">().notNull().default("draft"),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("supplier_credit_notes_uq").on(t.supplierId, t.supplierCreditNoteNo)],
+);
+
+export const supplierCreditNoteLines = pgTable("supplier_credit_note_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  creditNoteId: uuid("credit_note_id")
+    .notNull()
+    .references(() => supplierCreditNotes.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull().default("1"),
+  unitPrice: unitCost("unit_price").notNull(),
+  amount: money("amount").notNull(),
+  taxCode: text("tax_code"),
+});
+
+/** A credit note used against an invoice (no ledger entry) or refunded in cash (Dr bank, Cr 2000). */
+export const supplierCreditApplications = pgTable("supplier_credit_applications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  creditNoteId: uuid("credit_note_id")
+    .notNull()
+    .references(() => supplierCreditNotes.id),
+  kind: text("kind").$type<"invoice" | "refund">().notNull(),
+  supplierInvoiceId: uuid("supplier_invoice_id").references(() => supplierInvoices.id),
+  bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id),
+  appliedDate: date("applied_date").notNull(),
+  amountMyr: money("amount_myr").notNull(),
+  reference: text("reference"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Quantity changes the ERP has already costed and posted but Shopify has not made yet: cost-only goods receipts
+ * and purchase returns at Shopify locations in mirror mode. When the sync sees Shopify's on-hand move the same
+ * way, the matching units are recorded against the document instead of being valued a second time.
+ */
+export const shopifyExpectedChanges = pgTable(
+  "shopify_expected_changes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => variants.id),
+    warehouseId: uuid("warehouse_id")
+      .notNull()
+      .references(() => warehouses.id),
+    /** Signed units still expected: positive for a receipt, negative for a return. */
+    quantity: integer("quantity").notNull(),
+    originalQuantity: integer("original_quantity").notNull(),
+    unitCost: unitCost("unit_cost"),
+    sourceType: text("source_type").$type<"grn" | "purchase_return">().notNull(),
+    sourceId: uuid("source_id").notNull(),
+    referenceNo: text("reference_no").notNull(),
+    createdAt: createdAt(),
+    settledAt: ts("settled_at"),
+  },
+  (t) => [index("shopify_expected_open_idx").on(t.variantId, t.warehouseId).where(sql`quantity <> 0`)],
+);
 
 /* ───────────────────────────── Customers & sales ───────────────────────────── */
 

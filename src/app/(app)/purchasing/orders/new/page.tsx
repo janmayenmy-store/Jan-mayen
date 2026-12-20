@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth/session";
 import { localDate } from "@/lib/dates";
 import { readParams, type SearchParams } from "@/lib/page";
 import { supplierOptions } from "@/lib/services/purchasing-queries";
-import { PO_COLUMNS, currencyLinks, poFields } from "../po-fields";
+import { PO_COLUMNS, currencyLinks, defaultRate, poFields } from "../po-fields";
 
 export const metadata = { title: "New purchase order" };
 
@@ -28,7 +28,7 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Sea
             redirectTemplate="/purchasing/orders/{id}"
             fields={poFields(suppliers)}
             columns={PO_COLUMNS}
-            initial={{ supplierId: pre?.value ?? "", orderDate: localDate(), currency: pre?.currency ?? "MYR", exchangeRate: 1 }}
+            initial={{ supplierId: pre?.value ?? "", orderDate: localDate(), currency: pre?.currency ?? "MYR", exchangeRate: defaultRate(pre?.currency) }}
             linked={currencyLinks(suppliers)}
             totals={{ qty: "quantity", amount: "unitCost", currencyField: "currency" }}
           />

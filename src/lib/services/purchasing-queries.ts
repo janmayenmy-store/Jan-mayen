@@ -344,7 +344,7 @@ export async function invoiceDetail(id: string) {
       .select({ id: schema.supplierPayments.id, paymentNo: schema.supplierPayments.paymentNo, date: schema.supplierPayments.paymentDate, amount: schema.supplierPaymentAllocations.amountMyr, reference: schema.supplierPayments.reference })
       .from(schema.supplierPaymentAllocations)
       .innerJoin(schema.supplierPayments, eq(schema.supplierPayments.id, schema.supplierPaymentAllocations.paymentId))
-      .where(eq(schema.supplierPaymentAllocations.supplierInvoiceId, id))
+      .where(and(eq(schema.supplierPaymentAllocations.supplierInvoiceId, id), eq(schema.supplierPayments.status, "posted")))
       .orderBy(asc(schema.supplierPayments.paymentDate)),
     row.inv.purchaseOrderId ? db().select({ id: schema.purchaseOrders.id, no: schema.purchaseOrders.poNo }).from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, row.inv.purchaseOrderId)).then((r) => r[0] ?? null) : Promise.resolve(null),
     row.inv.goodsReceiptId ? db().select({ id: schema.goodsReceipts.id, no: schema.goodsReceipts.grnNo }).from(schema.goodsReceipts).where(eq(schema.goodsReceipts.id, row.inv.goodsReceiptId)).then((r) => r[0] ?? null) : Promise.resolve(null),
@@ -367,13 +367,27 @@ export async function openInvoices(supplierId?: string) {
 export async function listPayments(f: { supplierId?: string } = {}) {
   return (
     await db().execute(sql`
-      SELECT p.id, p.payment_no, p.payment_date, p.amount_myr, p.reference, p.note, s.id AS supplier_id, s.name AS supplier, b.name AS bank,
+      SELECT p.id, p.payment_no, p.payment_date, p.amount_myr, p.reference, p.note, p.status, p.void_reason, s.id AS supplier_id, s.name AS supplier, b.name AS bank,
              COALESCE((SELECT SUM(a.amount_myr) FROM supplier_payment_allocations a WHERE a.payment_id = p.id), 0) AS allocated,
              (SELECT string_agg(i.supplier_invoice_no, ', ' ORDER BY i.supplier_invoice_no) FROM supplier_payment_allocations a JOIN supplier_invoices i ON i.id = a.supplier_invoice_id WHERE a.payment_id = p.id) AS invoices
       FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id JOIN bank_accounts b ON b.id = p.bank_account_id
       WHERE ${f.supplierId ? sql`p.supplier_id = ${f.supplierId}` : sql`true`}
       ORDER BY p.payment_date DESC, p.payment_no DESC LIMIT 300`)
-  ).rows as { id: string; payment_no: string; payment_date: string; amount_myr: string; reference: string | null; note: string | null; supplier_id: string; supplier: string; bank: string; allocated: string; invoices: string | null }[];
+  ).rows as {
+    id: string;
+    payment_no: string;
+    payment_date: string;
+    amount_myr: string;
+    reference: string | null;
+    note: string | null;
+    status: "posted" | "void";
+    void_reason: string | null;
+    supplier_id: string;
+    supplier: string;
+    bank: string;
+    allocated: string;
+    invoices: string | null;
+  }[];
 }
 
 /** A supplier payment with what is still unallocated, for the allocate screen. */
@@ -383,7 +397,7 @@ export async function paymentForAllocation(id: string) {
       SELECT p.id, p.payment_no, p.payment_date, p.amount_myr, p.reference, p.supplier_id, s.name AS supplier,
              p.amount_myr - COALESCE((SELECT SUM(a.amount_myr) FROM supplier_payment_allocations a WHERE a.payment_id = p.id), 0) AS unallocated
       FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id
-      WHERE p.id = ${id}`)
+      WHERE p.id = ${id} AND p.status = 'posted'`)
   ).rows as { id: string; payment_no: string; payment_date: string; amount_myr: string; reference: string | null; supplier_id: string; supplier: string; unallocated: string }[];
   return p ?? null;
 }

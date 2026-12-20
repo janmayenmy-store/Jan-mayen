@@ -25,7 +25,7 @@ import { allocateSen, fromSen, toSen } from "@/lib/money";
 import { nextNumber } from "@/lib/sequences";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
-import { addLayer, recordMovement, totalOnHand } from "./inventory";
+import { addLayer, expectShopifyChange, recordMovement, totalOnHand } from "./inventory";
 import { pushPending } from "./inventory-ops";
 import { postEntry, reverseEntry } from "./ledger";
 
@@ -134,12 +134,27 @@ export async function convertRequisition(id: string, userId: string) {
 
 /* ───────────────────────────── Purchase orders ───────────────────────────── */
 
+/**
+ * The rate a purchasing document is booked at. MYR documents carry 1; any other currency needs its rate
+ * entered: a missing rate is refused, never assumed, because it sets every ringgit figure on the document.
+ */
+export function documentRate(currency: string | null | undefined, rate: number | null | undefined, Err: new (message: string) => Error = PurchasingError): number {
+  const cur = currency || "MYR";
+  if (cur === "MYR") {
+    if (rate != null && rate !== 1) throw new Err("The exchange rate for an MYR document must be 1");
+    return 1;
+  }
+  if (rate == null) throw new Err(`Enter the exchange rate from ${cur} to MYR (RM per 1 ${cur})`);
+  if (!(rate > 0)) throw new Err("The exchange rate must be more than zero");
+  return rate;
+}
+
 export type PurchaseOrderInput = {
   supplierId: string;
   orderDate: string;
   expectedDate?: string | null;
   currency?: string;
-  exchangeRate?: number;
+  exchangeRate?: number | null;
   note?: string | null;
   lines: { variantId: string; quantity: number; unitCost: number; description?: string | null }[];
 };
@@ -150,13 +165,11 @@ function validatePoInput(input: PurchaseOrderInput) {
     if (!Number.isInteger(l.quantity) || l.quantity <= 0) throw new PurchasingError("Quantities must be positive whole numbers");
     if (!(l.unitCost >= 0)) throw new PurchasingError("Unit cost cannot be negative");
   }
-  const rate = input.exchangeRate ?? 1;
-  if ((input.currency ?? "MYR") === "MYR" && rate !== 1) throw new PurchasingError("The exchange rate for MYR orders must be 1");
-  if (!(rate > 0)) throw new PurchasingError("Enter the exchange rate to MYR");
+  return documentRate(input.currency, input.exchangeRate);
 }
 
 export async function createPurchaseOrder(userId: string, input: PurchaseOrderInput) {
-  validatePoInput(input);
+  const rate = validatePoInput(input);
   return db().transaction(async (tx) => {
     const poNo = await nextNumber(tx, "PO");
     const [po] = await tx
@@ -167,7 +180,7 @@ export async function createPurchaseOrder(userId: string, input: PurchaseOrderIn
         orderDate: input.orderDate,
         expectedDate: input.expectedDate || null,
         currency: input.currency ?? "MYR",
-        exchangeRate: String(input.exchangeRate ?? 1),
+        exchangeRate: String(rate),
         note: input.note,
         createdBy: userId,
       })
@@ -179,14 +192,14 @@ export async function createPurchaseOrder(userId: string, input: PurchaseOrderIn
 }
 
 export async function updatePurchaseOrder(id: string, userId: string, input: PurchaseOrderInput) {
-  validatePoInput(input);
+  const rate = validatePoInput(input);
   return db().transaction(async (tx) => {
     const [po] = await tx.select().from(schema.purchaseOrders).where(eq(schema.purchaseOrders.id, id)).for("update").limit(1);
     if (!po) throw new PurchasingError("Purchase order not found");
     if (po.status !== "draft") throw new PurchasingError("Only draft purchase orders can be edited");
     await tx
       .update(schema.purchaseOrders)
-      .set({ supplierId: input.supplierId, orderDate: input.orderDate, expectedDate: input.expectedDate || null, currency: input.currency ?? "MYR", exchangeRate: String(input.exchangeRate ?? 1), note: input.note, updatedAt: new Date() })
+      .set({ supplierId: input.supplierId, orderDate: input.orderDate, expectedDate: input.expectedDate || null, currency: input.currency ?? "MYR", exchangeRate: String(rate), note: input.note, updatedAt: new Date() })
       .where(eq(schema.purchaseOrders.id, id));
     await tx.delete(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
     await tx.insert(schema.purchaseOrderLines).values(input.lines.map((l) => ({ purchaseOrderId: id, variantId: l.variantId, quantity: l.quantity, unitCost: l.unitCost.toFixed(4), description: l.description })));
@@ -376,6 +389,8 @@ export async function postGoodsReceipt(id: string, userId: string, opts: { costO
           idempotencyKey: `grn:${l.id}`,
         });
         if (mv && push) toPush.push(mv.id);
+      } else {
+        await expectShopifyChange(tx, { variantId: l.variantId, warehouseId: grn.warehouseId, quantity: l.quantity, unitCost: unitLanded, sourceType: "grn", sourceId: grn.id, referenceNo: grn.grnNo });
       }
       await tx
         .update(schema.purchaseOrderLines)
@@ -429,7 +444,7 @@ export type SupplierInvoiceInput = {
   invoiceDate: string;
   dueDate?: string | null;
   currency?: string;
-  exchangeRate?: number;
+  exchangeRate?: number | null;
   note?: string | null;
   lines: { description: string; accountCode: string; quantity: number; unitPrice: number; taxAmount?: number; taxCode?: string | null }[];
 };
@@ -460,8 +475,7 @@ export async function createSupplierInvoice(userId: string, input: SupplierInvoi
 export async function createSupplierInvoiceTx(tx: Tx, userId: string, input: SupplierInvoiceInput) {
   if (!input.lines.length) throw new PurchasingError("Add at least one line");
   if (!input.supplierInvoiceNo.trim()) throw new PurchasingError("Enter the supplier's invoice number");
-  const rate = input.exchangeRate ?? 1;
-  if (!(rate > 0)) throw new PurchasingError("Enter the exchange rate to MYR");
+  const rate = documentRate(input.currency, input.exchangeRate);
   for (const l of input.lines) {
     const why = INVOICE_BLOCKED_ACCOUNTS.get(l.accountCode);
     if (why) throw new PurchasingError(`Account ${l.accountCode} ${why}`);
@@ -737,6 +751,7 @@ export async function allocateSupplierPayment(userId: string, paymentId: string,
   return db().transaction(async (tx) => {
     const [pay] = await tx.select().from(schema.supplierPayments).where(eq(schema.supplierPayments.id, paymentId)).for("update").limit(1);
     if (!pay) throw new PurchasingError("Supplier payment not found");
+    if (pay.status === "void") throw new PurchasingError(`${pay.paymentNo} is void`);
     const [{ allocated }] = (
       await tx.execute(sql`SELECT COALESCE(SUM(amount_myr), 0) AS allocated FROM supplier_payment_allocations WHERE payment_id = ${paymentId}`)
     ).rows as { allocated: string }[];
@@ -747,6 +762,45 @@ export async function allocateSupplierPayment(userId: string, paymentId: string,
     await applyAllocations(tx, pay, plans, localDate(), userId);
     await audit({ userId, action: "purchasing.payment.allocate", entityType: "supplier_payment", entityId: pay.id, summary: `${pay.paymentNo}: RM ${fromSen(askSen)} allocated` }, tx);
     return { paymentNo: pay.paymentNo, allocated: fromSen(askSen), remaining: fromSen(freeSen - askSen) };
+  });
+}
+
+/**
+ * Voids a payment recorded in error (wrong supplier, amount or bank, or a transfer that never went out). Its entry
+ * and any exchange difference it settled are reversed, and the invoices it paid are open again. A payment matched
+ * to a bank statement line has left the bank, so it is refused: record the supplier's refund instead.
+ */
+export async function voidSupplierPayment(userId: string, paymentId: string, reason: string) {
+  if (!reason?.trim()) throw new PurchasingError("Give a reason for voiding the payment");
+  return db().transaction(async (tx) => {
+    const [pay] = await tx.select().from(schema.supplierPayments).where(eq(schema.supplierPayments.id, paymentId)).for("update").limit(1);
+    if (!pay) throw new PurchasingError("Supplier payment not found");
+    if (pay.status === "void") throw new PurchasingError(`${pay.paymentNo} is already void`);
+    const entries = await tx
+      .select({ id: schema.journalEntries.id, event: schema.journalEntries.sourceEvent })
+      .from(schema.journalEntries)
+      .where(and(eq(schema.journalEntries.sourceType, "supplier_payment"), eq(schema.journalEntries.sourceId, pay.id), eq(schema.journalEntries.status, "posted")));
+    const main = entries.filter((e) => (e.event === "main" || e.event.startsWith("fx:")) && !e.event.endsWith(":reversal"));
+    if (main.length) {
+      const matched = await tx.execute<{ id: string }>(sql`
+        SELECT s.id FROM bank_statement_lines s JOIN journal_lines l ON l.id = s.matched_journal_line_id
+        WHERE l.journal_entry_id IN (${sql.join(main.map((e) => sql`${e.id}`), sql`, `)}) LIMIT 1`);
+      if (matched.rows.length) throw new PurchasingError(`${pay.paymentNo} is matched to a bank statement line, so the money has left the bank. Unmatch it first if the match is wrong, or record the supplier's refund instead.`);
+    }
+    const allocations = await tx.select().from(schema.supplierPaymentAllocations).where(eq(schema.supplierPaymentAllocations.paymentId, pay.id));
+    for (const a of allocations) {
+      const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, a.supplierInvoiceId)).for("update").limit(1);
+      const paidSen = toSen(inv.amountPaidMyr) - toSen(a.amountMyr) - toSen(a.fxDifferenceMyr);
+      await tx
+        .update(schema.supplierInvoices)
+        .set({ amountPaidMyr: fromSen(paidSen), status: paidSen <= 0 ? "posted" : paidSen >= toSen(inv.totalMyr) ? "paid" : "partially_paid", updatedAt: new Date() })
+        .where(eq(schema.supplierInvoices.id, inv.id));
+    }
+    const today = localDate();
+    for (const e of main) await reverseEntry(tx, e.id, today < pay.paymentDate ? pay.paymentDate : today, userId, `Payment ${pay.paymentNo} voided: ${reason.trim()}`);
+    await tx.update(schema.supplierPayments).set({ status: "void", voidedAt: new Date(), voidedBy: userId, voidReason: reason.trim() }).where(eq(schema.supplierPayments.id, pay.id));
+    await audit({ userId, action: "purchasing.payment.void", entityType: "supplier_payment", entityId: pay.id, summary: `${pay.paymentNo} RM ${pay.amountMyr}: ${reason.trim()}` }, tx);
+    return { paymentNo: pay.paymentNo, invoicesReopened: allocations.length };
   });
 }
 

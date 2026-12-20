@@ -55,6 +55,13 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   // Cost of sales
   { code: "5000", name: "Cost of Goods Sold", type: "expense", subtype: "cogs" },
   { code: "5010", name: "Inventory Shrinkage & Write-offs", type: "expense", subtype: "cogs" },
+  {
+    code: "5020",
+    name: "Purchase Return Cost Variance",
+    type: "expense",
+    subtype: "cogs",
+    description: "Average cost of goods returned to suppliers less the supplier's price credited for them: landed charges on returned goods and average-cost blending.",
+  },
   // Operating expenses
   { code: "6000", name: "Advertising", type: "expense", subtype: "marketing" },
   { code: "6010", name: "Social Media Marketing", type: "expense", subtype: "marketing" },
@@ -95,6 +102,7 @@ export const ACC = {
   shippingIncome: "4100",
   cogs: "5000",
   shrinkage: "5010",
+  returnVariance: "5020",
   gatewayFees: "6200",
   shippingExpense: "6100",
   bankCharges: "6800",

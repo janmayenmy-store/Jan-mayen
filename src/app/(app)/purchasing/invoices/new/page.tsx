@@ -8,7 +8,7 @@ import { formatMYR } from "@/lib/money";
 import { readParams, type SearchParams } from "@/lib/page";
 import { invoiceLinesFromReceipt } from "@/lib/services/purchasing";
 import { invoiceAccountOptions, receiptDetail, supplierOptions, uninvoicedReceipts } from "@/lib/services/purchasing-queries";
-import { CURRENCIES } from "../../orders/po-fields";
+import { CURRENCIES, currencyLinks } from "../../orders/po-fields";
 
 export const metadata = { title: "Enter supplier invoice" };
 
@@ -73,7 +73,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: S
               { name: "invoiceDate", label: "Invoice date", type: "date", required: true },
               { name: "dueDate", label: "Due date", type: "date", hint: "Blank: invoice date + supplier's payment terms" },
               { name: "currency", label: "Currency", type: "select", required: true, options: CURRENCIES.map((c) => ({ value: c, label: c })) },
-              { name: "exchangeRate", label: "Exchange rate to MYR", type: "number", step: "0.000001", hint: "RM per 1 unit; 1 for MYR" },
+              { name: "exchangeRate", label: "Exchange rate to MYR", type: "number", step: "0.000001", hint: "RM per 1 unit; required unless MYR" },
               { name: "note", label: "Note", type: "textarea", span: 2 },
             ]}
             columns={[
@@ -91,7 +91,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: S
               exchangeRate: receipt ? Number(receipt.po.exchangeRate) : 1,
             }}
             initialLines={lines}
-            linked={[{ field: "supplierId", values: Object.fromEntries(suppliers.map((s) => [s.value, { currency: s.currency }])) }]}
+            linked={currencyLinks(suppliers)}
             extra={receipt ? { purchaseOrderId: receipt.po.id, goodsReceiptId: receipt.grn.id } : undefined}
             totals={{ qty: "quantity", amount: "unitPrice", tax: "taxAmount", currencyField: "currency" }}
           />

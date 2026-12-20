@@ -9,7 +9,7 @@ export function poFields(suppliers: { value: string; label: string }[]): FieldDe
     { name: "orderDate", label: "Order date", type: "date", required: true },
     { name: "expectedDate", label: "Expected delivery", type: "date", hint: "Used for the supplier's on-time rate" },
     { name: "currency", label: "Currency", type: "select", required: true, options: CURRENCIES.map((c) => ({ value: c, label: c })) },
-    { name: "exchangeRate", label: "Exchange rate to MYR", type: "number", step: "0.000001", hint: "RM per 1 unit of the order currency; 1 for MYR" },
+    { name: "exchangeRate", label: "Exchange rate to MYR", type: "number", step: "0.000001", hint: "RM per 1 unit of the order currency; required unless MYR" },
     { name: "note", label: "Note to supplier", type: "textarea", span: 2, placeholder: "Delivery address, labelling, packing instructions…" },
   ];
 }
@@ -21,5 +21,10 @@ export const PO_COLUMNS: ColumnDef[] = [
   { name: "description", label: "Supplier ref / note", type: "text" },
 ];
 
-/** Supplier → its default currency, for the order header. */
-export const currencyLinks = (suppliers: { value: string; currency: string }[]) => [{ field: "supplierId", values: Object.fromEntries(suppliers.map((s) => [s.value, { currency: s.currency }])) }];
+/** The rate field for a currency: 1 for MYR, blank (to be entered) for anything else. */
+export const defaultRate = (currency: string | null | undefined) => ((currency || "MYR") === "MYR" ? "1" : "");
+
+/** Supplier → its default currency for the document header, clearing a rate that belonged to another currency. */
+export const currencyLinks = (suppliers: { value: string; currency: string }[]) => [
+  { field: "supplierId", values: Object.fromEntries(suppliers.map((s): [string, Record<string, string>] => [s.value, { currency: s.currency, exchangeRate: defaultRate(s.currency) }])) },
+];

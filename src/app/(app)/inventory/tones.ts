@@ -8,6 +8,7 @@ export const MOVEMENT_LABEL: Record<string, string> = {
   sale: "Sale",
   return: "Return",
   purchase_receipt: "Goods received",
+  purchase_return: "Returned to supplier",
   adjustment: "Adjustment",
   transfer_out: "Transfer out",
   transfer_in: "Transfer in",

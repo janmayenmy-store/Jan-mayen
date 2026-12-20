@@ -53,7 +53,7 @@ async function glBalance(code: string, sign: 1 | -1) {
     SELECT SUM(l.debit - l.credit) AS net
     FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN journal_entries e ON e.id = l.journal_entry_id
     WHERE a.code = ${code} AND e.status = 'posted'`);
-  return sign * num(r.rows[0]?.net);
+  return sign * num(r.rows[0]?.net) || 0; // never -0
 }
 
 /* ───────────────────────────── Payables ───────────────────────────── */
@@ -63,6 +63,8 @@ export type PayablesRow = {
   supplier: string;
   openInvoicesSen: number;
   unallocatedSen: number;
+  /** Posted supplier credit notes not yet used on invoices or refunded. */
+  unappliedCreditSen: number;
   manualSen: number;
   legacyExpenseSen: number;
   glSen: number;
@@ -79,7 +81,12 @@ export async function payablesDetail(): Promise<PayablesRow[]> {
       SELECT p.supplier_id, SUM(p.amount_myr - COALESCE(a.allocated, 0)) AS unallocated
       FROM supplier_payments p
       LEFT JOIN (SELECT payment_id, SUM(amount_myr) AS allocated FROM supplier_payment_allocations GROUP BY payment_id) a ON a.payment_id = p.id
+      WHERE p.status = 'posted'
       GROUP BY p.supplier_id
+    ),
+    credit AS (
+      SELECT supplier_id, SUM(total_myr - amount_applied_myr) AS unapplied
+      FROM supplier_credit_notes WHERE status IN ('posted', 'partially_applied', 'applied') GROUP BY supplier_id
     ),
     gl AS (
       SELECT l.supplier_id,
@@ -97,15 +104,16 @@ export async function payablesDetail(): Promise<PayablesRow[]> {
       GROUP BY x.supplier_id
     ),
     ids AS (
-      SELECT supplier_id FROM inv UNION SELECT supplier_id FROM pay UNION SELECT supplier_id FROM gl UNION SELECT supplier_id FROM legacy
+      SELECT supplier_id FROM inv UNION SELECT supplier_id FROM pay UNION SELECT supplier_id FROM credit UNION SELECT supplier_id FROM gl UNION SELECT supplier_id FROM legacy
     )
     SELECT ids.supplier_id, COALESCE(s.name, 'No supplier named') AS supplier,
-           COALESCE(inv.open, 0) AS open, COALESCE(pay.unallocated, 0) AS unallocated, COALESCE(gl.manual, 0) AS manual,
+           COALESCE(inv.open, 0) AS open, COALESCE(pay.unallocated, 0) AS unallocated, COALESCE(credit.unapplied, 0) AS unapplied, COALESCE(gl.manual, 0) AS manual,
            COALESCE(legacy.legacy, 0) AS legacy, COALESCE(gl.gl, 0) AS gl
     FROM ids
     LEFT JOIN suppliers s ON s.id = ids.supplier_id
     LEFT JOIN inv ON inv.supplier_id IS NOT DISTINCT FROM ids.supplier_id
     LEFT JOIN pay ON pay.supplier_id IS NOT DISTINCT FROM ids.supplier_id
+    LEFT JOIN credit ON credit.supplier_id IS NOT DISTINCT FROM ids.supplier_id
     LEFT JOIN gl ON gl.supplier_id IS NOT DISTINCT FROM ids.supplier_id
     LEFT JOIN legacy ON legacy.supplier_id IS NOT DISTINCT FROM ids.supplier_id
     ORDER BY supplier`);
@@ -116,22 +124,23 @@ export async function payablesDetail(): Promise<PayablesRow[]> {
         supplier: r.supplier as string,
         openInvoicesSen: num(r.open),
         unallocatedSen: num(r.unallocated),
+        unappliedCreditSen: num(r.unapplied),
         manualSen: num(r.manual),
         legacyExpenseSen: num(r.legacy),
         glSen: num(r.gl),
         differenceSen: 0,
       };
-      row.differenceSen = row.glSen - (row.openInvoicesSen - row.unallocatedSen + row.manualSen + row.legacyExpenseSen);
+      row.differenceSen = row.glSen - (row.openInvoicesSen - row.unallocatedSen - row.unappliedCreditSen + row.manualSen + row.legacyExpenseSen);
       return row;
     })
-    .filter((r) => r.openInvoicesSen || r.unallocatedSen || r.manualSen || r.legacyExpenseSen || r.glSen || r.differenceSen);
+    .filter((r) => r.openInvoicesSen || r.unallocatedSen || r.unappliedCreditSen || r.manualSen || r.legacyExpenseSen || r.glSen || r.differenceSen);
 }
 
 export async function reconcilePayables(): Promise<Reconciliation & { rows: PayablesRow[] }> {
   const rows = await payablesDetail();
   const glSen = await glBalance(ACC.payable, -1);
   const sum = (k: keyof PayablesRow) => rows.reduce((a, r) => a + (r[k] as number), 0);
-  const subledgerSen = sum("openInvoicesSen") - sum("unallocatedSen");
+  const subledgerSen = sum("openInvoicesSen") - sum("unallocatedSen") - sum("unappliedCreditSen");
   const items: ReconItem[] = [];
   if (sum("manualSen")) items.push({ label: "Manual journals naming a supplier", amountSen: sum("manualSen") });
   const legacy = rows.filter((r) => r.legacyExpenseSen);
@@ -148,7 +157,7 @@ export async function reconcilePayables(): Promise<Reconciliation & { rows: Paya
     code: ACC.payable,
     name: "Accounts payable",
     glSen,
-    subledgerLabel: "Open supplier invoices less unallocated payments",
+    subledgerLabel: "Open supplier invoices less unallocated payments and unused credit notes",
     subledgerSen,
     items,
     differenceSen,
@@ -282,10 +291,25 @@ export async function reconcileInventory(): Promise<
   const unshippedSen = unshipped.reduce((a, r) => a + r.costSen, 0);
   const unpostedShopifySen = unpostedDays.reduce((a, d) => a + d.valueSen - d.postedSen, 0);
   const openingUnpostedSen = opening.posted ? 0 : toSen(opening.value);
+  // Cost-only receipts and returns at Shopify locations: in the ledger already, in Shopify's on-hand not yet.
+  const expectedRes = await db().execute<{ value: string | null; docs: string[] | null }>(sql`
+    SELECT ROUND(SUM(e.quantity * COALESCE(v.avg_cost, v.shopify_unit_cost, e.unit_cost, 0)), 2) AS value,
+           array_agg(DISTINCT e.reference_no ORDER BY e.reference_no) AS docs
+    FROM shopify_expected_changes e JOIN variants v ON v.id = e.variant_id
+    WHERE e.quantity <> 0`);
+  const expectedSen = num(expectedRes.rows[0]?.value);
+  const expectedDocs = expectedRes.rows[0]?.docs ?? [];
 
   const items: ReconItem[] = [];
   if (openingUnpostedSen) items.push({ label: "Opening stock not yet posted (Accounting → Opening inventory)", amountSen: -openingUnpostedSen });
   if (unshippedSen) items.push({ label: `Cost of ${unshipped.length} order(s) posted to COGS before the stock left (usually not yet shipped)`, amountSen: -unshippedSen });
+  if (expectedSen) {
+    items.push({
+      label: "Costed on cost-only receipts or returns, not yet moved in Shopify",
+      amountSen: expectedSen,
+      detail: `${expectedDocs.slice(0, 5).join(", ")}${expectedDocs.length > 5 ? ` and ${expectedDocs.length - 5} more` : ""}: receive or remove the units in Shopify, then sync`,
+    });
+  }
   if (unpostedShopifySen) items.push({ label: `Stock changes made in Shopify on ${unpostedDays.length} day(s), not yet posted`, amountSen: -unpostedShopifySen, detail: "Post them with “Post unposted Shopify activity”" });
 
   const differenceSen = glSen - valuationSen - items.reduce((a, i) => a + i.amountSen, 0);
