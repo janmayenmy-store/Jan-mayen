@@ -78,6 +78,13 @@
       "when": 1797747617700,
       "tag": "0010_fx_rates_revaluation",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797748975431,
+      "tag": "0011_shopify_gift_cards",
+      "breakpoints": true
     }
   ]
 }

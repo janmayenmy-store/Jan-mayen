@@ -163,6 +163,7 @@ const ORDER_FIELDS = /* GraphQL */ `
       nodes { ...LineItemFields }
     }
     refunds(first: 3) { ...RefundFields }
+    returns(first: 5) { nodes { id name status exchangeLineItems(first: 10) { nodes { processedQuantity } } } }
     transactions(first: 10) {
       id
       kind
@@ -196,6 +197,7 @@ const ORDER_FIELDS = /* GraphQL */ `
     variantTitle
     quantity
     currentQuantity
+    isGiftCard
     variant { id }
     product { id }
     originalUnitPriceSet { shopMoney { amount } }

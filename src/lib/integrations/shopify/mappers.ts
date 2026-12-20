@@ -10,6 +10,8 @@
  *  - Returns are recognised on the refund date, from the money actually refunded (not line subtotals:
  *    Shopify reports full line subtotals on cancelled-before-payment orders even though nothing was refunded).
  *  - Test orders and orders cancelled before any payment was captured are excluded from sales.
+ *  - Gift cards sold are not sales: the money is owed to the holder until spent (2400). They are kept out of
+ *    the product lines, and a refund of a gift card line reduces that liability, not sales.
  */
 import { fromSen, toSen, type Sen } from "@/lib/money";
 import type { SCustomer, SLineItem, SOrder, SRefund, STransaction } from "./types";
@@ -54,6 +56,7 @@ export type RefundCalc = {
   returnsAmount: Sen; // product value refunded, excluding tax
   shippingRefunded: Sen; // excluding tax
   taxRefunded: Sen;
+  giftCardRefunded: Sen; // refund of a gift card sold on the order (part of the money, not of returns)
   lines: { lineShopifyId: string | null; quantity: number; restockType: string; locationShopifyId: string | null; subtotal: Sen; tax: Sen; restocked: boolean }[];
 };
 
@@ -73,6 +76,7 @@ export type OrderCalc = {
   net: Sen;
   shippingCharged: Sen; // after shipping discounts, incl. tax when taxes are included
   shippingIncome: Sen; // excluding tax
+  giftCardSold: Sen; // gift cards sold on the order: a liability (2400), not sales
   tax: Sen;
   total: Sen;
   captured: Sen;
@@ -101,7 +105,7 @@ export function mapTransactions(txns: STransaction[]): TransactionCalc[] {
   }));
 }
 
-export function mapRefund(r: SRefund): RefundCalc {
+export function mapRefund(r: SRefund, giftCardLineIds: ReadonlySet<string> = new Set()): RefundCalc {
   const totalRefunded = amount(r.totalRefundedSet);
   const lines = r.refundLineItems.nodes.map((l) => ({
     lineShopifyId: l.lineItem?.id ?? null,
@@ -114,7 +118,7 @@ export function mapRefund(r: SRefund): RefundCalc {
   }));
   if (totalRefunded === 0) {
     // Cancellation or restock with no money returned: no financial effect.
-    return { shopifyId: r.id, refundedAt: r.createdAt, note: r.note, totalRefunded: 0, returnsAmount: 0, shippingRefunded: 0, taxRefunded: 0, lines };
+    return { shopifyId: r.id, refundedAt: r.createdAt, note: r.note, totalRefunded: 0, returnsAmount: 0, shippingRefunded: 0, taxRefunded: 0, giftCardRefunded: 0, lines };
   }
   const lineTax = lines.reduce((a, l) => a + l.tax, 0);
   const shipSubtotal = r.refundShippingLines.nodes.reduce((a, s) => a + amount(s.subtotalAmountSet), 0);
@@ -127,18 +131,27 @@ export function mapRefund(r: SRefund): RefundCalc {
     shippingRefunded = Math.max(0, totalRefunded - taxRefunded);
     taxRefunded = totalRefunded - shippingRefunded;
   }
-  return { shopifyId: r.id, refundedAt: r.createdAt, note: r.note, totalRefunded, returnsAmount, shippingRefunded, taxRefunded, lines };
+  // Gift cards carry no tax, so their refunded value comes out of the product part of the money.
+  const giftCardSubtotal = lines.reduce((a, l) => a + (l.lineShopifyId && giftCardLineIds.has(l.lineShopifyId) ? l.subtotal : 0), 0);
+  const giftCardRefunded = Math.min(giftCardSubtotal, returnsAmount);
+  returnsAmount -= giftCardRefunded;
+  return { shopifyId: r.id, refundedAt: r.createdAt, note: r.note, totalRefunded, returnsAmount, shippingRefunded, taxRefunded, giftCardRefunded, lines };
 }
 
 export function computeOrder(order: SOrder, lineItems: SLineItem[], refunds: SRefund[], txns: STransaction[]): OrderCalc {
   const warnings: string[] = [];
-  const refundCalcs = refunds.map(mapRefund);
+  const giftCardLineIds = new Set(lineItems.filter((li) => li.isGiftCard).map((li) => li.id));
+  const refundCalcs = refunds.map((r) => mapRefund(r, giftCardLineIds));
   const refundedQty = new Map<string, number>();
   for (const r of refundCalcs) for (const l of r.lines) if (l.lineShopifyId) refundedQty.set(l.lineShopifyId, (refundedQty.get(l.lineShopifyId) ?? 0) + l.quantity);
+  const effectiveQty = (li: SLineItem) => li.quantity - Math.max(0, li.quantity - li.currentQuantity - (refundedQty.get(li.id) ?? 0));
 
-  const lines: LineCalc[] = lineItems.map((li) => {
-    const editRemoved = Math.max(0, li.quantity - li.currentQuantity - (refundedQty.get(li.id) ?? 0));
-    const qty = li.quantity - editRemoved;
+  // Gift cards sold: the amount charged, owed to the holder until spent.
+  const giftCardSold = lineItems.filter((li) => li.isGiftCard).reduce((a, li) => a + amount(li.discountedUnitPriceAfterAllDiscountsSet) * effectiveQty(li), 0);
+  const productItems = lineItems.filter((li) => !li.isGiftCard);
+
+  const lines: LineCalc[] = productItems.map((li) => {
+    const qty = effectiveQty(li);
     const unitOriginal = amount(li.originalUnitPriceSet);
     const unitAfter = amount(li.discountedUnitPriceAfterAllDiscountsSet);
     const tax = qty === li.quantity ? li.taxLines.reduce((a, t) => a + amount(t.priceSet), 0) : Math.round((li.taxLines.reduce((a, t) => a + amount(t.priceSet), 0) * qty) / Math.max(1, li.quantity));
@@ -171,9 +184,9 @@ export function computeOrder(order: SOrder, lineItems: SLineItem[], refunds: SRe
   const totalTax = amount(order.totalTaxSet);
 
   // Per-unit rounding can leave a few sen between Σ line nets and Shopify's subtotal (after all discounts).
-  const editedAway = lines.some((l, i) => l.quantity !== lineItems[i].quantity);
+  const editedAway = lines.some((l, i) => l.quantity !== productItems[i].quantity);
   if (!editedAway && lines.length) {
-    const subtotalExTax = amount(order.subtotalPriceSet) - (order.taxesIncluded ? lineTaxTotal : 0);
+    const subtotalExTax = amount(order.subtotalPriceSet) - (order.taxesIncluded ? lineTaxTotal : 0) - giftCardSold;
     const diff = subtotalExTax - lines.reduce((a, l) => a + l.net, 0);
     const tolerance = lines.reduce((a, l) => a + l.quantity, 0);
     if (diff !== 0 && Math.abs(diff) <= tolerance) {
@@ -208,7 +221,14 @@ export function computeOrder(order: SOrder, lineItems: SLineItem[], refunds: SRe
   const gross = lines.reduce((a, l) => a + l.gross, 0);
   const net = lines.reduce((a, l) => a + l.net, 0);
   const total = amount(order.totalPriceSet);
-  const computedTotal = net + shippingIncome + totalTax;
+  const computedTotal = net + shippingIncome + totalTax + giftCardSold;
+
+  // Native exchanges change the order without a separate refund for the returned items. How Shopify reports
+  // them has not been confirmed against a real exchange, so they are flagged for a check, not guessed at.
+  for (const ret of order.returns?.nodes ?? []) {
+    const exchanged = ret.exchangeLineItems.nodes.reduce((a, x) => a + (x.processedQuantity ?? 0), 0);
+    if (exchanged > 0) warnings.push(`Exchange ${ret.name} (${exchanged} item${exchanged === 1 ? "" : "s"}) was processed in Shopify. Check this order's returns and receivable on the receivables reconciliation.`);
+  }
   if (Math.abs(computedTotal - total) > Math.max(5, lines.length)) {
     warnings.push(`Computed order total RM ${fromSen(computedTotal)} differs from Shopify total RM ${fromSen(total)}`);
   }
@@ -219,6 +239,7 @@ export function computeOrder(order: SOrder, lineItems: SLineItem[], refunds: SRe
     net,
     shippingCharged,
     shippingIncome,
+    giftCardSold,
     tax: totalTax,
     total,
     captured,

@@ -1,0 +1,2 @@
+ALTER TABLE "order_refunds" ADD COLUMN "gift_card_refunded" numeric(14, 2) DEFAULT '0' NOT NULL;--> statement-breakpoint
+ALTER TABLE "orders" ADD COLUMN "gift_card_sales" numeric(14, 2) DEFAULT '0' NOT NULL;

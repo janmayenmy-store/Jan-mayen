@@ -472,6 +472,7 @@ export async function upsertOrder(client: ShopifyClient, o: SOrder): Promise<Ups
       discountAmount: fromSen(calc.discount),
       netSales: fromSen(calc.net),
       shippingIncome: fromSen(calc.shippingIncome),
+      giftCardSales: fromSen(calc.giftCardSold),
       cogs: fromSen(cogsSen),
       gatewayFeesActual: fromSen(calc.feesActual),
       gatewayFeesEstimated: fromSen(feesEstimated),
@@ -547,6 +548,7 @@ export async function upsertOrder(client: ShopifyClient, o: SOrder): Promise<Ups
         returnsAmount: fromSen(r.returnsAmount),
         shippingRefunded: fromSen(r.shippingRefunded),
         taxRefunded: fromSen(r.taxRefunded),
+        giftCardRefunded: fromSen(r.giftCardRefunded),
         cogsReversed: fromSen(cogsReversed),
       };
       const [saved] = await tx.insert(schema.orderRefunds).values(values).onConflictDoUpdate({ target: schema.orderRefunds.shopifyId, set: values }).returning({ id: schema.orderRefunds.id });

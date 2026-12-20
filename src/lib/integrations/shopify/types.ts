@@ -61,6 +61,8 @@ export type SLineItem = {
   variantTitle: string | null;
   quantity: number;
   currentQuantity: number;
+  /** A gift card sold on the order: money taken for later spending, not a product sale. */
+  isGiftCard: boolean;
   variant: { id: string } | null;
   product: { id: string } | null;
   originalUnitPriceSet: Money;
@@ -82,6 +84,14 @@ export type SRefund = {
     totalTaxSet: Money;
   }>;
   refundShippingLines: { nodes: { subtotalAmountSet: Money; taxAmountSet: Money }[] };
+};
+
+/** A return on the order. Exchange items are new line items; processedQuantity > 0 once Shopify processed them. */
+export type SReturn = {
+  id: string;
+  name: string;
+  status: string;
+  exchangeLineItems: { nodes: { processedQuantity: number }[] };
 };
 
 export type STransaction = {
@@ -145,6 +155,7 @@ export type SOrder = {
   shippingLines: { nodes: { title: string | null; code: string | null; originalPriceSet: Money; discountedPriceSet: Money }[] };
   lineItems: Connection<SLineItem>;
   refunds: SRefund[];
+  returns: { nodes: SReturn[] };
   transactions: STransaction[];
   fulfillments: SFulfillment[];
   customerJourneySummary: { firstVisit: Visit; lastVisit: Visit } | null;

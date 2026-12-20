@@ -89,6 +89,7 @@ export const CUSTOMER: SCustomer = {
 };
 
 const baseOrder = {
+  returns: { nodes: [] },
   currencyCode: "MYR",
   taxesIncluded: true,
   sourceName: "web",
@@ -136,6 +137,7 @@ export const ORDER_1001: SOrder = {
         variantTitle: "Sage Green / XS",
         quantity: 2,
         currentQuantity: 0,
+        isGiftCard: false,
         variant: { id: V_XS },
         product: { id: PRODUCT_ID },
         originalUnitPriceSet: m("109.0"),
@@ -206,6 +208,7 @@ export const ORDER_1002: SOrder = {
         variantTitle: "Sage Green / XS",
         quantity: 2,
         currentQuantity: 1,
+        isGiftCard: false,
         variant: { id: V_XS },
         product: { id: PRODUCT_ID },
         originalUnitPriceSet: m("110.0"),

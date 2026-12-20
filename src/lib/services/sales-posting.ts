@@ -1,14 +1,19 @@
 /**
  * Posts Shopify orders, refunds and payment transactions to the management ledger.
  *
- *   Sale (order date)        Dr 1100 Receivable  (net + shipping + tax)
+ *   Sale (order date)        Dr 1100 Receivable  (net + shipping + tax + gift cards sold)
  *                            Dr 4020 Discounts   Cr 4000 Sales (gross)   Cr 4100 Shipping   Cr 2200 SST
+ *                            Cr 2400 Customer credits & gift cards (gift cards sold)
  *   COGS (order date)        Dr 5000 COGS        Cr 1200 Inventory
- *   Refund (refund date)     Dr 4010 Returns     Dr 4100 Shipping  Dr 2200 SST   Cr 1100 Receivable
+ *   Refund (refund date)     Dr 4010 Returns     Dr 4100 Shipping  Dr 2200 SST   Dr 2400 (gift card refunded)
+ *                            Cr 1100 Receivable
  *   COGS reversal (restock)  Dr 1200 Inventory   Cr 5000 COGS
  *   Payment received         Dr gateway account (1010 bank / 1020 clearing)   Cr 1100 Receivable
  *   Gateway fee (actual)     Dr 6200 Fees        Cr gateway account
  *   Refund paid out          Dr 1100 Receivable  Cr gateway account
+ *
+ * Gift card and store credit payments (gateways gift_card, shopify_store_credit) spend or create a balance
+ * owed to the customer, so they post to 2400 rather than a clearing account unless a gateway rule says otherwise.
  *
  * Excluded orders (test, or cancelled before payment) post nothing; if they had been posted before the
  * exclusion became known, syncPosting books the reversal automatically.
@@ -23,12 +28,15 @@ import { syncPosting, type LedgerLine } from "./ledger";
 
 type GatewayRule = { gateway: string; clearingAccountCode: string };
 
+/** Shopify gateways that move a balance the shop owes its customers rather than money. */
+const CUSTOMER_BALANCE_GATEWAYS = new Set(["gift_card", "shopify_store_credit"]);
+
 async function gatewayAccount(tx: Tx, gateway: string | null, cache: Map<string, string>): Promise<string> {
   const key = (gateway ?? "").trim();
   if (cache.has(key)) return cache.get(key)!;
   const rules: GatewayRule[] = await tx.select({ gateway: schema.gatewayFeeRules.gateway, clearingAccountCode: schema.gatewayFeeRules.clearingAccountCode }).from(schema.gatewayFeeRules);
   const rule = rules.find((r) => r.gateway.toLowerCase() === key.toLowerCase());
-  const code = rule?.clearingAccountCode ?? ACC.gatewayClearing;
+  const code = rule?.clearingAccountCode ?? (CUSTOMER_BALANCE_GATEWAYS.has(key.toLowerCase()) ? ACC.customerCredits : ACC.gatewayClearing);
   cache.set(key, code);
   return code;
 }
@@ -46,7 +54,8 @@ export async function postShopifyOrder(tx: Tx, orderId: string, opts: { userId?:
   const discount = toSen(order.discountAmount);
   const shipping = toSen(order.shippingIncome);
   const tax = toSen(order.totalTax);
-  const receivable = gross - discount + shipping + tax;
+  const giftCards = toSen(order.giftCardSales);
+  const receivable = gross - discount + shipping + tax + giftCards;
 
   const sale: LedgerLine[] = excluded
     ? []
@@ -56,6 +65,7 @@ export async function postShopifyOrder(tx: Tx, orderId: string, opts: { userId?:
         { account: ACC.sales, credit: gross, description: "Gross product sales" },
         { account: ACC.shippingIncome, credit: shipping, description: "Shipping charged" },
         { account: ACC.sstPayable, credit: tax, description: "Tax collected" },
+        { account: ACC.customerCredits, credit: giftCards, description: "Gift cards sold" },
       ];
   await syncPosting(tx, { sourceType: "shopify_order", sourceId: order.shopifyId, eventBase: "sale", date, adjustmentDate: adjDate, description: ref, lines: sale, customerId, userId: opts.userId });
 
@@ -78,7 +88,8 @@ export async function postShopifyOrder(tx: Tx, orderId: string, opts: { userId?:
     const total = excluded ? 0 : toSen(r.totalRefunded);
     const returns = excluded ? 0 : toSen(r.returnsAmount);
     const refundTax = excluded ? 0 : toSen(r.taxRefunded);
-    const refundShipping = total - returns - refundTax;
+    const giftCardRefunded = excluded ? 0 : toSen(r.giftCardRefunded);
+    const refundShipping = total - returns - refundTax - giftCardRefunded;
     await syncPosting(tx, {
       sourceType: "shopify_refund",
       sourceId: r.shopifyId,
@@ -90,6 +101,7 @@ export async function postShopifyOrder(tx: Tx, orderId: string, opts: { userId?:
             { account: ACC.returns, debit: returns, description: "Returns" },
             { account: ACC.shippingIncome, debit: refundShipping, description: "Shipping refunded" },
             { account: ACC.sstPayable, debit: refundTax, description: "Tax refunded" },
+            { account: ACC.customerCredits, debit: giftCardRefunded, description: "Gift card refunded" },
             { account: ACC.receivable, credit: total, description: ref },
           ]
         : [],

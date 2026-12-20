@@ -21,6 +21,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const pii = can(user.role, "customers.pii");
   const fin = can(user.role, "dashboard.financials");
   const manage = can(user.role, "orders.manage");
+  const warnings = ((o.raw as { warnings?: string[] } | null)?.warnings ?? []).filter((w) => typeof w === "string");
   const [lines, refunds, txns, fulfils, customer, profit, entries] = await Promise.all([
     db().select().from(schema.orderLines).where(eq(schema.orderLines.orderId, id)).orderBy(asc(schema.orderLines.title)),
     db().select().from(schema.orderRefunds).where(eq(schema.orderRefunds.orderId, id)).orderBy(asc(schema.orderRefunds.refundedAt)),
@@ -59,6 +60,17 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         <div className="mb-4">
           <Notice tone="caution" title="Excluded from reporting">
             {o.excludedReason ?? "This order is not counted in sales figures."}
+          </Notice>
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div className="mb-4">
+          <Notice tone="caution" title="Check this order against Shopify">
+            <ul className="list-disc pl-4">
+              {warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
           </Notice>
         </div>
       )}
@@ -126,6 +138,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
                 { label: "Discounts", value: formatMYR(o.discountAmount) },
                 { label: "Sales after discounts", value: formatMYR(o.netSales) },
                 { label: "Shipping charged", value: formatMYR(o.shippingIncome) },
+                ...(Number(o.giftCardSales) ? [{ label: "Gift cards sold (owed until spent, not sales)", value: formatMYR(o.giftCardSales) }] : []),
                 { label: "Tax", value: formatMYR(o.totalTax) },
                 { label: "Total charged", value: formatMYR(o.totalPrice) },
                 { label: "Refunded", value: formatMYR(o.totalRefunded) },

@@ -974,6 +974,8 @@ export const orders = pgTable(
     netSales: money("net_sales").notNull().default("0"),
     /** Shipping charged to the customer after shipping discounts, excluding tax. */
     shippingIncome: money("shipping_income").notNull().default("0"),
+    /** Gift cards sold on the order: owed to the holder until spent (2400), not sales. */
+    giftCardSales: money("gift_card_sales").notNull().default("0"),
     cogs: money("cogs").notNull().default("0"),
     /** Gateway fees reported by Shopify transactions (Shopify Payments only). */
     gatewayFeesActual: money("gateway_fees_actual").notNull().default("0"),
@@ -1077,6 +1079,8 @@ export const orderRefunds = pgTable(
     /** Shipping refunded, excluding tax. */
     shippingRefunded: money("shipping_refunded").notNull().default("0"),
     taxRefunded: money("tax_refunded").notNull().default("0"),
+    /** Refund of a gift card sold on the order: reduces 2400, not sales. */
+    giftCardRefunded: money("gift_card_refunded").notNull().default("0"),
     /** Cost of restocked units (reverses COGS). */
     cogsReversed: money("cogs_reversed").notNull().default("0"),
   },
