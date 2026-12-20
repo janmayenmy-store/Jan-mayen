@@ -48,6 +48,12 @@ describe("role permissions", () => {
     expect(can("director", "accounting.approve")).toBe(true);
   });
 
+  it("lets only the Director and Super Admin reopen a closed year", () => {
+    expect(can("super_admin", "accounting.reopen_year")).toBe(true);
+    expect(can("director", "accounting.reopen_year")).toBe(true);
+    for (const r of ["finance_manager", "accountant", "auditor", "inventory_manager", "marketing_manager", "operations"] as const) expect(can(r, "accounting.reopen_year")).toBe(false);
+  });
+
   it("gives the Auditor reading, reporting and the audit log, and nothing that changes data or shows personal data", () => {
     const granted = [...permissionsFor("auditor")];
     expect(granted).toEqual(expect.arrayContaining(["accounting.view", "reports.financial", "reports.generate", "audit.view", "payroll.view"]));

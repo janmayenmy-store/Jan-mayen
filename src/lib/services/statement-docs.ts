@@ -88,8 +88,10 @@ async function bsLines(asOf: string) {
     ...bs.liabilities.map((l) => line("Liabilities", l)),
     totalLine("Total liabilities", bs.totalLiabilities),
     ...bs.equity.map((l) => line("Equity", l)),
-    { section: "Equity", account: "Profit of earlier financial years", amount: bs.retainedEarnings, order: 1 },
-    { section: "Equity", account: "Profit this financial year", amount: bs.currentYearProfit, order: 2 },
+    { section: "Equity", account: "Retained earnings brought forward", amount: bs.retainedEarnings, order: 1 },
+    ...(bs.retainedAdjustments ? [{ section: "Equity", account: "Retained earnings adjustments", amount: bs.retainedAdjustments, order: 2 }] : []),
+    { section: "Equity", account: "Profit for the year", amount: bs.currentYearProfit, order: 3 },
+    ...(bs.allocatedThisYear ? [{ section: "Equity", account: "Profit allocated to partners", amount: bs.allocatedThisYear, order: 4 }] : []),
     totalLine("Total equity", bs.totalEquity),
     totalLine("Liabilities and equity", Math.round((bs.totalLiabilities + bs.totalEquity) * 100) / 100),
   ];

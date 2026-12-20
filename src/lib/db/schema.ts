@@ -2173,3 +2173,66 @@ export const approvalRequests = pgTable(
     check("approval_requests_result_check", sql`status <> 'approved' OR result_type IS NOT NULL`),
   ],
 );
+
+/* ───────────────────────────── Partners & year-end close ───────────────────────────── */
+
+/**
+ * Partners of the LLP. Each has a capital account and a current account in the chart of accounts (created with
+ * the partner). The profit-sharing ratio is in basis points (10,000 = 100%) and is applied at each year-end close;
+ * the ratios used are kept with the close.
+ */
+export const partners = pgTable(
+  "partners",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    profitShareBps: integer("profit_share_bps").notNull(),
+    capitalAccountId: uuid("capital_account_id")
+      .notNull()
+      .references(() => accounts.id),
+    currentAccountId: uuid("current_account_id")
+      .notNull()
+      .references(() => accounts.id),
+    joinedOn: date("joined_on"),
+    leftOn: date("left_on"),
+    isActive: boolean("is_active").notNull().default(true),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("partners_capital_account_uq").on(t.capitalAccountId),
+    uniqueIndex("partners_current_account_uq").on(t.currentAccountId),
+    check("partners_share_check", sql`${t.profitShareBps} BETWEEN 0 AND 10000`),
+  ],
+);
+
+/**
+ * A closed financial year: the profit allocated to the partners' current accounts by the close entry, and the
+ * lock date before the close. Reopening keeps the row (with who, when and why) and reverses the entry.
+ */
+export const financialYearCloses = pgTable(
+  "financial_year_closes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    yearStart: date("year_start").notNull(),
+    yearEnd: date("year_end").notNull(),
+    /** Net profit (negative for a loss) of the year when it was closed. */
+    profit: money("profit").notNull(),
+    /** [{ partnerId, name, profitShareBps, amount }] */
+    allocations: jsonb("allocations").$type<{ partnerId: string; name: string; profitShareBps: number; amount: string }[]>().notNull(),
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+    previousLockDate: text("previous_lock_date").notNull().default(""),
+    closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
+    closedAt: ts("closed_at").notNull().defaultNow(),
+    reopenedBy: uuid("reopened_by").references(() => users.id, { onDelete: "set null" }),
+    reopenedAt: ts("reopened_at"),
+    reopenReason: text("reopen_reason"),
+    reversalEntryId: uuid("reversal_entry_id").references(() => journalEntries.id),
+  },
+  (t) => [
+    uniqueIndex("financial_year_closes_open_uq").on(t.yearEnd).where(sql`${t.reopenedAt} IS NULL`),
+    check("financial_year_closes_reopen_check", sql`(${t.reopenedAt} IS NULL) = (${t.reopenedBy} IS NULL AND ${t.reopenReason} IS NULL)`),
+  ],
+);

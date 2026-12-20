@@ -39,6 +39,7 @@ export const PERMISSIONS = [
   "accounting.manage",
   "accounting.approve", // approve journals, expenses, supplier invoices and payments, up to the role's limit
   "accounting.lock", // lock periods and close the books
+  "accounting.reopen_year", // reopen a closed financial year (reverses the profit allocation)
   "reports.view",
   "reports.financial",
   "reports.generate",

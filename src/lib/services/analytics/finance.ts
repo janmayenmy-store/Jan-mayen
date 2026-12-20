@@ -19,6 +19,8 @@ import { getSettings } from "@/lib/settings";
 import { ACC } from "@/lib/db/seed-data";
 
 const RETAINED_EARNINGS = ACC.retainedEarnings;
+/** Journal source of the entry that allocates a closed year's profit to the partners' current accounts. */
+export const YEAR_END_CLOSE = "year_end_close";
 
 type Bal = Awaited<ReturnType<typeof accountBalances>>[number];
 export type StatementLine = { code: string; name: string; amount: number };
@@ -103,10 +105,18 @@ export type BalanceSheet = {
   totalAssets: number;
   liabilities: StatementLine[];
   totalLiabilities: number;
+  /** Equity accounts except 3200 Retained Earnings, which is presented in the three lines below. */
   equity: StatementLine[];
-  /** Accumulated profit of earlier financial years (no year-end closing entries are needed). */
+  /**
+   * Retained earnings brought forward: the profit of earlier financial years (no closing entries are needed to
+   * carry it), plus what was posted to 3200 before this financial year, such as earlier years' allocations.
+   */
   retainedEarnings: number;
   currentYearProfit: number;
+  /** Profit of a closed year allocated to the partners' current accounts (negative: it leaves retained earnings). */
+  allocatedThisYear: number;
+  /** Other postings to 3200 dated in this financial year (prior-year adjustments made by journal). */
+  retainedAdjustments: number;
   totalEquity: number;
   /** Assets − (liabilities + equity); zero when the ledger balances. */
   difference: number;
@@ -122,6 +132,13 @@ export async function balanceSheet(asOf: string): Promise<BalanceSheet> {
   const equity = all.filter((b) => b.type === "equity");
   const accumulated = pl(all);
   const priorYears = pl(prior);
+  const reBefore = -(prior.find((b) => b.code === RETAINED_EARNINGS)?.netSen ?? 0);
+  const reThisYear = await db().execute(sql`
+    SELECT COALESCE(SUM(CASE WHEN je.source_type = ${YEAR_END_CLOSE} THEN jl.credit - jl.debit ELSE 0 END), 0) AS allocated,
+           COALESCE(SUM(CASE WHEN je.source_type <> ${YEAR_END_CLOSE} THEN jl.credit - jl.debit ELSE 0 END), 0) AS other
+    FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id JOIN accounts a ON a.id = jl.account_id
+    WHERE je.status = 'posted' AND a.code = ${RETAINED_EARNINGS} AND je.entry_date BETWEEN ${fyStart} AND ${asOf}`);
+  const re = reThisYear.rows[0] as { allocated: string; other: string };
   const totalAssets = total(assets, debit);
   const totalLiabilities = total(liabilities, credit);
   const totalEquity = total(equity, credit) + accumulated;
@@ -131,9 +148,14 @@ export async function balanceSheet(asOf: string): Promise<BalanceSheet> {
     totalAssets: totalAssets / 100,
     liabilities: lines(liabilities, credit),
     totalLiabilities: totalLiabilities / 100,
-    equity: lines(equity, credit),
-    retainedEarnings: priorYears / 100,
+    equity: lines(
+      equity.filter((b) => b.code !== RETAINED_EARNINGS),
+      credit,
+    ),
+    retainedEarnings: (priorYears + reBefore) / 100,
     currentYearProfit: (accumulated - priorYears) / 100,
+    allocatedThisYear: Math.round(Number(re.allocated) * 100) / 100,
+    retainedAdjustments: Math.round(Number(re.other) * 100) / 100,
     totalEquity: totalEquity / 100,
     difference: (totalAssets - totalLiabilities - totalEquity) / 100,
   };
@@ -159,8 +181,9 @@ export type CashFlow = {
  * it is paid out to the bank.
  */
 export async function cashFlow(p: Period): Promise<CashFlow> {
-  const bals = await accountBalances(db(), { from: p.start, to: p.end });
-  const opening = await accountBalances(db(), { to: addDays(p.start, -1) });
+  // The year-end close only moves profit between equity accounts; it is not a cash movement.
+  const bals = await accountBalances(db(), { from: p.start, to: p.end, excludeSourceTypes: [YEAR_END_CLOSE] });
+  const opening = await accountBalances(db(), { to: addDays(p.start, -1), excludeSourceTypes: [YEAR_END_CLOSE] });
   const isCash = (b: Bal) => b.cashFlowCategory === "cash";
   const isPL = (b: Bal) => b.type === "income" || b.type === "expense";
   const netProfit = -bals.filter(isPL).reduce((a, b) => a + b.netSen, 0);

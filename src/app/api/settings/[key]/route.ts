@@ -1,7 +1,8 @@
 import { audit } from "@/lib/audit";
 import { badRequest, HttpError, route } from "@/lib/api";
 import { can } from "@/lib/auth/rbac";
-import { getSettings, saveSettings, SETTINGS_SCHEMAS, type SettingsKey } from "@/lib/settings";
+import { getSettings, saveSettings, SETTINGS_SCHEMAS, type Settings, type SettingsKey } from "@/lib/settings";
+import { assertAccountingSettingsChange } from "@/lib/services/year-end";
 
 const isKey = (k: string): k is SettingsKey => k in SETTINGS_SCHEMAS;
 
@@ -24,7 +25,10 @@ export const PUT = route({ permission: "settings.view" }, async ({ params, req, 
   }
   // Without settings.manage, a lock-holder may move the lock date and nothing else in the group.
   const changes = can(user.role, "settings.manage") ? (body ?? {}) : { lockDate: body?.lockDate ?? null };
-  const saved = await saveSettings(key, { ...before, ...coerceLike(before as Record<string, unknown>, changes) }, user.id);
+  const next = { ...before, ...coerceLike(before as Record<string, unknown>, changes) };
+  // Once a year is closed, the lock cannot move before its end and the financial year cannot change.
+  if (key === "accounting") await assertAccountingSettingsChange(before as Settings<"accounting">, SETTINGS_SCHEMAS.accounting.parse(next));
+  const saved = await saveSettings(key, next, user.id);
   await audit({ userId: user.id, action: `settings.${key}.update`, entityType: "settings", entityId: key, before, after: saved, ...client });
   return saved;
 });

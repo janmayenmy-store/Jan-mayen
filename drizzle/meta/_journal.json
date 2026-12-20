@@ -113,6 +113,13 @@
       "when": 1797751185088,
       "tag": "0015_two_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797771981349,
+      "tag": "0016_partners_year_end",
+      "breakpoints": true
     }
   ]
 }

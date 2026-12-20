@@ -32,6 +32,7 @@ export const SUBTYPES: Record<string, { value: string; label: string }[]> = {
   ],
   equity: [
     { value: "capital", label: "Capital" },
+    { value: "partner_current", label: "Partner current account" },
     { value: "drawings", label: "Drawings" },
     { value: "retained_earnings", label: "Retained earnings" },
     { value: "opening_balance", label: "Opening balance" },
@@ -80,7 +81,7 @@ export const accountInput = z
 function defaultCashFlow(type: string, subtype: string): "cash" | "operating" | "investing" | "financing" {
   if (subtype === "bank") return "cash";
   if (subtype === "fixed_asset") return "investing";
-  if (subtype === "loan" || subtype === "capital" || subtype === "drawings") return "financing";
+  if (subtype === "loan" || subtype === "capital" || subtype === "partner_current" || subtype === "drawings") return "financing";
   return "operating";
 }
 

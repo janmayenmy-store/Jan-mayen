@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth/session";
 const TABS = [
   { href: "/accounting", label: "Overview", exact: true },
   { href: "/accounting/statements", label: "Statements" },
+  { href: "/accounting/equity", label: "Equity" },
   { href: "/accounting/journal", label: "Journal" },
   { href: "/accounting/ledger", label: "General ledger" },
   { href: "/accounting/expenses", label: "Expenses" },
@@ -14,6 +15,7 @@ const TABS = [
   { href: "/accounting/exchange-rates", label: "Exchange rates" },
   { href: "/accounting/receivables", label: "Receivables" },
   { href: "/accounting/reconciliation", label: "Reconciliation" },
+  { href: "/accounting/year-end", label: "Year-end" },
   { href: "/accounting/tax", label: "SST & e-Invoice" },
   { href: "/accounting/accounts", label: "Chart of accounts" },
 ];

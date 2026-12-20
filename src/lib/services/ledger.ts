@@ -12,7 +12,7 @@
  * for the statutory accounts prepared by the company's accountant.
  */
 import { DomainError } from "@/lib/errors";
-import { and, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, eq, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { schema, type DbOrTx, type Tx } from "@/lib/db";
 import { addDays, localDate } from "@/lib/dates";
 import { fromSen, type Sen } from "@/lib/money";
@@ -268,10 +268,11 @@ export async function reverseEntry(tx: Tx, entryId: string, date: string, userId
 }
 
 /** Account balances (debit − credit) up to and including a date, optionally from a start date. */
-export async function accountBalances(tx: DbOrTx, opts: { to: string; from?: string; codes?: string[] }) {
+export async function accountBalances(tx: DbOrTx, opts: { to: string; from?: string; codes?: string[]; excludeSourceTypes?: string[] }) {
   const conds = [eq(schema.journalEntries.status, "posted"), sql`${schema.journalEntries.entryDate} <= ${opts.to}`];
   if (opts.from) conds.push(sql`${schema.journalEntries.entryDate} >= ${opts.from}`);
   if (opts.codes?.length) conds.push(inArray(schema.accounts.code, opts.codes));
+  if (opts.excludeSourceTypes?.length) conds.push(notInArray(schema.journalEntries.sourceType, opts.excludeSourceTypes));
   const rows = await tx
     .select({
       code: schema.accounts.code,
