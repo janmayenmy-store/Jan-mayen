@@ -71,6 +71,13 @@
       "when": 1797741507300,
       "tag": "0009_supplier_credits_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797747617700,
+      "tag": "0010_fx_rates_revaluation",
+      "breakpoints": true
     }
   ]
 }

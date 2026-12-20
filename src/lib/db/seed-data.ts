@@ -51,6 +51,7 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   { code: "4100", name: "Shipping Income", type: "income", subtype: "shipping_income" },
   { code: "4900", name: "Other Income", type: "income", subtype: "other_income" },
   { code: "4910", name: "Realised Foreign Exchange Gain / (Loss)", type: "income", subtype: "other_income", description: "Difference between the ringgit booked on a foreign-currency supplier invoice and the ringgit paid to settle it." },
+  { code: "4930", name: "Unrealised Foreign Exchange Gain / (Loss)", type: "income", subtype: "other_income", description: "Period-end revaluation of open foreign-currency payables at the closing rate; reversed on the first day of the next period." },
   { code: "4920", name: "Gain / (Loss) on Disposal of Fixed Assets", type: "income", subtype: "other_income", cashFlowCategory: "investing", description: "Proceeds from selling or scrapping a fixed asset less its net book value at disposal." },
   // Cost of sales
   { code: "5000", name: "Cost of Goods Sold", type: "expense", subtype: "cogs" },
@@ -108,6 +109,7 @@ export const ACC = {
   bankCharges: "6800",
   fxRealised: "4910",
   assetDisposal: "4920",
+  fxUnrealised: "4930",
 } as const;
 
 /**

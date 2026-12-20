@@ -1423,6 +1423,77 @@ export const depreciationLines = pgTable(
   (t) => [index("depreciation_lines_asset_idx").on(t.assetId), index("depreciation_lines_run_idx").on(t.runId)],
 );
 
+/* ───────────────────────────── Exchange rates ───────────────────────────── */
+
+/** Ringgit per 1 unit of a foreign currency on a date, entered or imported (e.g. from Bank Negara's published rates). */
+export const exchangeRates = pgTable(
+  "exchange_rates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    currency: text("currency").notNull(),
+    rateDate: date("rate_date").notNull(),
+    rate: numeric("rate", { precision: 14, scale: 6 }).notNull(),
+    source: text("source").$type<"manual" | "import">().notNull().default("manual"),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("exchange_rates_uq").on(t.currency, t.rateDate)],
+);
+
+/**
+ * A period-end revaluation of open foreign-currency payables at the closing rate. The adjustment is posted on the
+ * period end and reversed on the next day, so documents keep the ringgit they were booked at and settlement still
+ * realises the full exchange difference against that.
+ */
+export const fxRevaluations = pgTable(
+  "fx_revaluations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runNo: text("run_no").notNull().unique(),
+    periodEnd: date("period_end").notNull(),
+    reversalDate: date("reversal_date").notNull(),
+    status: text("status").$type<"posted" | "cancelled">().notNull().default("posted"),
+    /** Net adjustment: positive is an unrealised gain, negative a loss. */
+    netMyr: money("net_myr").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    cancelledAt: ts("cancelled_at"),
+    cancelledBy: uuid("cancelled_by").references(() => users.id, { onDelete: "set null" }),
+    cancelReason: text("cancel_reason"),
+  },
+  (t) => [uniqueIndex("fx_revaluations_period_uq").on(t.periodEnd).where(sql`${t.status} = 'posted'`)],
+);
+
+export const fxRevaluationLines = pgTable(
+  "fx_revaluation_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    revaluationId: uuid("revaluation_id")
+      .notNull()
+      .references(() => fxRevaluations.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"invoice" | "credit_note">().notNull(),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id),
+    supplierInvoiceId: uuid("supplier_invoice_id").references(() => supplierInvoices.id),
+    creditNoteId: uuid("credit_note_id").references(() => supplierCreditNotes.id),
+    documentNo: text("document_no").notNull(),
+    currency: text("currency").notNull(),
+    bookedRate: numeric("booked_rate", { precision: 14, scale: 6 }).notNull(),
+    closingRate: numeric("closing_rate", { precision: 14, scale: 6 }).notNull(),
+    rateDate: date("rate_date").notNull(),
+    /** Open amount in the document currency at the period end. */
+    openForeign: money("open_foreign").notNull(),
+    bookedMyr: money("booked_myr").notNull(),
+    revaluedMyr: money("revalued_myr").notNull(),
+    /** Change to what is owed to the supplier: positive raises the payable (a loss), negative lowers it (a gain). */
+    payableChangeMyr: money("payable_change_myr").notNull(),
+  },
+  (t) => [index("fx_revaluation_lines_run_idx").on(t.revaluationId)],
+);
+
 /* ───────────────────────────── Marketing & social ───────────────────────────── */
 
 export const campaigns = pgTable(

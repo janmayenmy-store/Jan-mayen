@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { DocumentForm } from "@/components/forms/document-form";
 import { Card, CardBody, CardHeader, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
+import { latestRates } from "@/lib/services/fx";
 import { orderDetail, supplierOptions } from "@/lib/services/purchasing-queries";
 import { PO_COLUMNS, currencyLinks, poFields } from "../../po-fields";
 
@@ -13,7 +14,7 @@ export default async function EditOrderPage({ params }: { params: Promise<{ id: 
   await requireUser("purchasing.manage");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const [d, suppliers] = await Promise.all([orderDetail(id), supplierOptions()]);
+  const [d, suppliers, rates] = await Promise.all([orderDetail(id), supplierOptions(), latestRates()]);
   if (!d) notFound();
   const opts = suppliers.some((s) => s.value === d.supplier.id) ? suppliers : [...suppliers, { value: d.supplier.id, label: `${d.supplier.name} (inactive)`, currency: d.supplier.currency }];
   return (
@@ -32,11 +33,11 @@ export default async function EditOrderPage({ params }: { params: Promise<{ id: 
               method="PUT"
               submitLabel="Save changes"
               redirectTemplate={`/purchasing/orders/${id}`}
-              fields={poFields(opts)}
+              fields={poFields(opts, rates)}
               columns={PO_COLUMNS}
               initial={{ supplierId: d.po.supplierId, orderDate: d.po.orderDate, expectedDate: d.po.expectedDate ?? "", currency: d.po.currency, exchangeRate: Number(d.po.exchangeRate), note: d.po.note ?? "" }}
               initialLines={d.lines.map((l) => ({ variantId: l.variantId, _label: l.label, quantity: l.quantity, unitCost: Number(l.unitCost), description: l.description ?? "" }))}
-              linked={currencyLinks(opts)}
+              linked={currencyLinks(opts, rates)}
               totals={{ qty: "quantity", amount: "unitCost", currencyField: "currency" }}
             />
           )}

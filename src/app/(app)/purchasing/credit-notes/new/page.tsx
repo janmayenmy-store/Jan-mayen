@@ -10,6 +10,7 @@ import { label } from "@/lib/status";
 import { creditNoteFromReturn } from "@/lib/services/supplier-credits";
 import { invoiceDetail, supplierOptions } from "@/lib/services/purchasing-queries";
 import { creditAccountOptions, creditableInvoices, purchaseReturnDetail } from "@/lib/services/supplier-credits-queries";
+import { latestRates } from "@/lib/services/fx";
 import { CURRENCIES, defaultRate } from "../../orders/po-fields";
 
 export const metadata = { title: "Record supplier credit note" };
@@ -23,7 +24,7 @@ export default async function NewCreditNotePage({ searchParams }: { searchParams
   const invoiceId = uuidOrNull(params.invoice);
   let supplierId = uuidOrNull(params.supplier);
 
-  const [suppliers, accounts] = await Promise.all([supplierOptions(false), creditAccountOptions()]);
+  const [suppliers, accounts, rates] = await Promise.all([supplierOptions(false), creditAccountOptions(), latestRates()]);
 
   const ret = returnId ? await purchaseReturnDetail(returnId) : null;
   if (returnId && !ret) notFound();
@@ -83,7 +84,7 @@ export default async function NewCreditNotePage({ searchParams }: { searchParams
   const liveCredit = ret?.credits.find((c) => c.status !== "void");
 
   const currency = fromReturn?.currency ?? inv?.inv.currency ?? supplier.currency ?? "MYR";
-  const rate = fromReturn ? fromReturn.exchangeRate : inv ? Number(inv.inv.exchangeRate) : defaultRate(currency);
+  const rate = fromReturn ? fromReturn.exchangeRate : inv ? Number(inv.inv.exchangeRate) : defaultRate(currency, rates);
   const lines = fromReturn?.lines ?? (inv ? [{ description: `Credit against invoice ${inv.inv.supplierInvoiceNo}`, accountCode: "", quantity: 1, unitPrice: "", taxAmount: 0 }] : []);
 
   return (

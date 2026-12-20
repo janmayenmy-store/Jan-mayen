@@ -8,7 +8,8 @@ import { formatMYR } from "@/lib/money";
 import { readParams, type SearchParams } from "@/lib/page";
 import { invoiceLinesFromReceipt } from "@/lib/services/purchasing";
 import { invoiceAccountOptions, receiptDetail, supplierOptions, uninvoicedReceipts } from "@/lib/services/purchasing-queries";
-import { CURRENCIES, currencyLinks } from "../../orders/po-fields";
+import { latestRates } from "@/lib/services/fx";
+import { CURRENCIES, currencyLinks, defaultRate, rateHint } from "../../orders/po-fields";
 
 export const metadata = { title: "Enter supplier invoice" };
 
@@ -18,7 +19,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: S
   await requireUser("accounting.manage");
   const params = await readParams(searchParams);
   const receiptId = params.receipt && /^[0-9a-f-]{36}$/i.test(params.receipt) ? params.receipt : null;
-  const [suppliers, accounts, receipt, open] = await Promise.all([supplierOptions(false), invoiceAccountOptions(), receiptId ? receiptDetail(receiptId) : Promise.resolve(null), uninvoicedReceipts()]);
+  const [suppliers, accounts, receipt, open, rates] = await Promise.all([supplierOptions(false), invoiceAccountOptions(), receiptId ? receiptDetail(receiptId) : Promise.resolve(null), uninvoicedReceipts(), latestRates()]);
   if (receiptId && !receipt) notFound();
   const goodsLines = receipt ? await invoiceLinesFromReceipt(receipt.grn.id) : [];
   // Landed charges billed by this same supplier go on its invoice (in MYR orders only: charges are recorded in RM).
@@ -73,7 +74,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: S
               { name: "invoiceDate", label: "Invoice date", type: "date", required: true },
               { name: "dueDate", label: "Due date", type: "date", hint: "Blank: invoice date + supplier's payment terms" },
               { name: "currency", label: "Currency", type: "select", required: true, options: CURRENCIES.map((c) => ({ value: c, label: c })) },
-              { name: "exchangeRate", label: "Exchange rate to MYR", type: "number", step: "0.000001", hint: "RM per 1 unit; required unless MYR" },
+              { name: "exchangeRate", label: "Exchange rate to MYR", type: "number", step: "0.000001", hint: receipt ? "Prefilled with the purchase order's rate; RM per 1 unit" : rateHint(rates) },
               { name: "note", label: "Note", type: "textarea", span: 2 },
             ]}
             columns={[
@@ -88,10 +89,10 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: S
               supplierId: receipt?.supplier.id ?? "",
               invoiceDate: localDate(),
               currency: receipt?.po.currency ?? "MYR",
-              exchangeRate: receipt ? Number(receipt.po.exchangeRate) : 1,
+              exchangeRate: receipt ? Number(receipt.po.exchangeRate) : defaultRate("MYR"),
             }}
             initialLines={lines}
-            linked={currencyLinks(suppliers)}
+            linked={currencyLinks(suppliers, rates)}
             extra={receipt ? { purchaseOrderId: receipt.po.id, goodsReceiptId: receipt.grn.id } : undefined}
             totals={{ qty: "quantity", amount: "unitPrice", tax: "taxAmount", currencyField: "currency" }}
           />

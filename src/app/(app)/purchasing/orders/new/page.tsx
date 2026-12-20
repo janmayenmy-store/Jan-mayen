@@ -3,6 +3,7 @@ import { Card, CardBody, CardHeader, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { localDate } from "@/lib/dates";
 import { readParams, type SearchParams } from "@/lib/page";
+import { latestRates } from "@/lib/services/fx";
 import { supplierOptions } from "@/lib/services/purchasing-queries";
 import { PO_COLUMNS, currencyLinks, defaultRate, poFields } from "../po-fields";
 
@@ -11,7 +12,7 @@ export const metadata = { title: "New purchase order" };
 export default async function NewOrderPage({ searchParams }: { searchParams: SearchParams }) {
   await requireUser("purchasing.manage");
   const params = await readParams(searchParams);
-  const suppliers = await supplierOptions();
+  const [suppliers, rates] = await Promise.all([supplierOptions(), latestRates()]);
   const pre = suppliers.find((s) => s.value === params.supplier);
   return (
     <Card>
@@ -26,10 +27,10 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Sea
             url="/api/purchasing/orders"
             submitLabel="Save draft"
             redirectTemplate="/purchasing/orders/{id}"
-            fields={poFields(suppliers)}
+            fields={poFields(suppliers, rates)}
             columns={PO_COLUMNS}
-            initial={{ supplierId: pre?.value ?? "", orderDate: localDate(), currency: pre?.currency ?? "MYR", exchangeRate: defaultRate(pre?.currency) }}
-            linked={currencyLinks(suppliers)}
+            initial={{ supplierId: pre?.value ?? "", orderDate: localDate(), currency: pre?.currency ?? "MYR", exchangeRate: defaultRate(pre?.currency, rates) }}
+            linked={currencyLinks(suppliers, rates)}
             totals={{ qty: "quantity", amount: "unitCost", currencyField: "currency" }}
           />
         )}
