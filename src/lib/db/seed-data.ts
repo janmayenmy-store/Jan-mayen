@@ -51,6 +51,7 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   { code: "4100", name: "Shipping Income", type: "income", subtype: "shipping_income" },
   { code: "4900", name: "Other Income", type: "income", subtype: "other_income" },
   { code: "4910", name: "Realised Foreign Exchange Gain / (Loss)", type: "income", subtype: "other_income", description: "Difference between the ringgit booked on a foreign-currency supplier invoice and the ringgit paid to settle it." },
+  { code: "4920", name: "Gain / (Loss) on Disposal of Fixed Assets", type: "income", subtype: "other_income", cashFlowCategory: "investing", description: "Proceeds from selling or scrapping a fixed asset less its net book value at disposal." },
   // Cost of sales
   { code: "5000", name: "Cost of Goods Sold", type: "expense", subtype: "cogs" },
   { code: "5010", name: "Inventory Shrinkage & Write-offs", type: "expense", subtype: "cogs" },
@@ -98,7 +99,19 @@ export const ACC = {
   shippingExpense: "6100",
   bankCharges: "6800",
   fxRealised: "4910",
+  assetDisposal: "4920",
 } as const;
+
+/**
+ * Default fixed-asset categories. Lives are management estimates for straight-line depreciation: confirm them
+ * with the company's accountant. Tax capital allowances are calculated separately and are not affected.
+ */
+export const ASSET_CATEGORIES: { name: string; costAccount: string; accumulatedAccount: string; expenseAccount: string; lifeMonths: number }[] = [
+  { name: "Computers & IT equipment", costAccount: "1500", accumulatedAccount: "1510", expenseAccount: "6900", lifeMonths: 36 },
+  { name: "Office equipment", costAccount: "1500", accumulatedAccount: "1510", expenseAccount: "6900", lifeMonths: 60 },
+  { name: "Furniture & fittings", costAccount: "1500", accumulatedAccount: "1510", expenseAccount: "6900", lifeMonths: 60 },
+  { name: "Renovation & fit-out", costAccount: "1500", accumulatedAccount: "1510", expenseAccount: "6900", lifeMonths: 60 },
+];
 
 /** Control accounts: each is backed by a subledger and may only be posted by its own documents. */
 export const CONTROL_ACCOUNTS: readonly string[] = ["1100", "1200", "2000", "2100"];

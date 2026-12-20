@@ -17,7 +17,7 @@ import { fromSen, toSen } from "@/lib/money";
 import { nextNumber } from "@/lib/sequences";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
-import { postEntry, reverseEntry } from "./ledger";
+import { FIXED_ASSET_ACCOUNT_MESSAGE, fixedAssetCodes, postEntry, reverseEntry } from "./ledger";
 import { createSupplierInvoiceTx, postSupplierInvoiceTx, PurchasingError, voidSupplierInvoiceTx } from "./purchasing";
 
 export class AccountingError extends DomainError {}
@@ -55,6 +55,7 @@ export async function createExpense(userId: string, input: ExpenseInput) {
       .where(eq(schema.expenseCategories.id, input.categoryId))
       .limit(1);
     if (!cat) throw new AccountingError("Expense category not found");
+    if ((await fixedAssetCodes(tx, [cat.code])).length) throw new AccountingError(FIXED_ASSET_ACCOUNT_MESSAGE(cat.code));
     if (CONTROL_ACCOUNTS.includes(cat.code) && !(cat.code === ACC.grni && owedToSupplier)) {
       throw new AccountingError(
         cat.code === ACC.grni
@@ -260,6 +261,8 @@ export async function createManualJournal(userId: string, input: { date: string;
   const reason = input.controlReason?.trim() ?? "";
   if (touchesControl && reason.length < 10) throw new AccountingError("Explain why payables or receivables are being adjusted by journal (at least 10 characters); the reason is kept with the entry and in the audit log");
   return db().transaction(async (tx) => {
+    const assetCodes = await fixedAssetCodes(tx, lines.map((l) => l.account));
+    if (assetCodes.length) throw new AccountingError(FIXED_ASSET_ACCOUNT_MESSAGE(assetCodes[0]));
     const supplierIds = [...new Set(lines.map((l) => l.supplierId).filter((x): x is string => !!x))];
     const customerIds = [...new Set(lines.map((l) => l.customerId).filter((x): x is string => !!x))];
     if (supplierIds.length) {
@@ -520,6 +523,8 @@ export async function bookStatementLine(userId: string, statementLineId: string,
       if (p.code === ACC.receivable) throw new AccountingError("Customer receipts post from Shopify; match this statement line to the gateway payout instead");
       if (CONTROL_ACCOUNTS.includes(p.code)) throw new AccountingError(`Account ${p.code} is a control account and can only be changed by its own documents`);
     }
+    const assetCodes = await fixedAssetCodes(tx, parts.map((p) => p.code));
+    if (assetCodes.length) throw new AccountingError(FIXED_ASSET_ACCOUNT_MESSAGE(assetCodes[0]));
     const sum = parts.reduce((a, p) => a + p.sen, 0);
     if (sum !== amountSen) throw new AccountingError(`The allocation (RM ${fromSen(sum)}) must equal the statement amount (RM ${s.amount})`);
     // Money in: Dr bank, Cr the other accounts. A negative part flips side (e.g. fees deducted from a payout).

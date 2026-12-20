@@ -477,6 +477,12 @@ export async function createSupplierInvoiceTx(tx: Tx, userId: string, input: Sup
     if (dup) throw new PurchasingError(`Invoice ${input.supplierInvoiceNo.trim()} from ${supplier.name} is already recorded as ${dup.internalNo}`);
     const accountRows = await tx.select({ id: schema.accounts.id, code: schema.accounts.code, type: schema.accounts.type }).from(schema.accounts).where(inArray(schema.accounts.code, [...new Set(input.lines.map((l) => l.accountCode))]));
     const accountByCode = new Map(accountRows.map((a) => [a.code, a]));
+    const accumulated = await tx
+      .select({ code: schema.accounts.code })
+      .from(schema.assetCategories)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, schema.assetCategories.accumulatedAccountId));
+    const blockedAccumulated = input.lines.find((l) => accumulated.some((a) => a.code === l.accountCode));
+    if (blockedAccumulated) throw new PurchasingError(`Account ${blockedAccumulated.accountCode} holds accumulated depreciation, which changes only through depreciation runs and disposals`);
     let subtotalSen = 0;
     let taxSen = 0;
     const lineValues = input.lines.map((l) => {
@@ -530,13 +536,10 @@ export async function postSupplierInvoiceTx(tx: Tx, id: string, userId: string) 
       .select({ l: schema.supplierInvoiceLines, code: schema.accounts.code })
       .from(schema.supplierInvoiceLines)
       .innerJoin(schema.accounts, eq(schema.accounts.id, schema.supplierInvoiceLines.accountId))
-      .where(eq(schema.supplierInvoiceLines.supplierInvoiceId, id));
-    const rate = Number(inv.exchangeRate);
+      .where(eq(schema.supplierInvoiceLines.supplierInvoiceId, id))
+      .orderBy(schema.supplierInvoiceLines.id);
     const totalMyrSen = toSen(inv.totalMyr);
-    // Non-recoverable purchase tax is spread over the lines by amount; rounding is absorbed so debits = AP exactly.
-    const grossSen = lines.map((x) => toSen(x.l.amount));
-    const taxShare = allocateSen(toSen(inv.taxAmount), grossSen);
-    const myrParts = allocateSen(totalMyrSen, grossSen.map((g, i) => (g + taxShare[i]) * rate));
+    const myrParts = invoiceLineMyr(inv, lines.map((x) => x.l));
     await postEntry(tx, {
       date: inv.invoiceDate,
       description: `Supplier invoice ${inv.supplierInvoiceNo} (${inv.internalNo})`,
@@ -551,6 +554,18 @@ export async function postSupplierInvoiceTx(tx: Tx, id: string, userId: string) 
     await tx.update(schema.supplierInvoices).set({ status: "posted", updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
     await audit({ userId, action: "purchasing.invoice.post", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo} RM ${inv.totalMyr}` }, tx);
   }
+}
+
+/**
+ * Ringgit posted for each line of a supplier invoice, in line order and in sen. Non-recoverable purchase tax is
+ * spread over the lines by amount and rounding is absorbed, so the lines add up to the invoice's ringgit total
+ * exactly. The fixed-asset register uses the same figures for assets capitalised from invoice lines.
+ */
+export function invoiceLineMyr(inv: { totalMyr: string; taxAmount: string; exchangeRate: string }, lines: { amount: string }[]): number[] {
+  const rate = Number(inv.exchangeRate);
+  const grossSen = lines.map((l) => toSen(l.amount));
+  const taxShare = allocateSen(toSen(inv.taxAmount), grossSen);
+  return allocateSen(toSen(inv.totalMyr), grossSen.map((g, i) => (g + taxShare[i]) * rate));
 }
 
 export async function voidSupplierInvoice(id: string, userId: string, reason: string) {
@@ -568,6 +583,13 @@ export async function voidSupplierInvoiceTx(tx: Tx, id: string, userId: string, 
     if (!inv) throw new PurchasingError("Supplier invoice not found");
     if (toSen(inv.amountPaidMyr) > 0) throw new PurchasingError("This invoice has payments allocated; it cannot be voided");
     if (inv.status === "void") throw new PurchasingError("Already void");
+    const [asset] = await tx
+      .select({ assetNo: schema.fixedAssets.assetNo })
+      .from(schema.fixedAssets)
+      .innerJoin(schema.supplierInvoiceLines, eq(schema.supplierInvoiceLines.id, schema.fixedAssets.supplierInvoiceLineId))
+      .where(and(eq(schema.supplierInvoiceLines.supplierInvoiceId, inv.id), sql`${schema.fixedAssets.status} <> 'cancelled'`))
+      .limit(1);
+    if (asset) throw new PurchasingError(`A line of this invoice is fixed asset ${asset.assetNo}; cancel or dispose of the asset first`);
     if (inv.status !== "draft") {
       const [je] = await tx
         .select({ id: schema.journalEntries.id })

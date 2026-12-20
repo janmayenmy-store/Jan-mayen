@@ -57,6 +57,13 @@
       "when": 1797730160106,
       "tag": "0007_supplier_payment_fx",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797740010658,
+      "tag": "0008_fixed_assets",
+      "breakpoints": true
     }
   ]
 }

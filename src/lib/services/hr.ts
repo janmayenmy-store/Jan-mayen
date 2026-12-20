@@ -17,7 +17,7 @@ import { fromSen, toSen } from "@/lib/money";
 import { nextNumber } from "@/lib/sequences";
 import { getSettings } from "@/lib/settings";
 import { notify } from "@/lib/notifications";
-import { postEntry, reverseEntry } from "./ledger";
+import { fixedAssetCodes, postEntry, reverseEntry } from "./ledger";
 import { countLeaveDays, leaveEntitlement } from "./payroll/statutory";
 
 export class HrError extends DomainError {}
@@ -587,6 +587,7 @@ export async function createClaim(userId: string, raw: unknown, opts: { selfServ
       .limit(1);
     if (!cat) throw new HrError("Expense category not found");
     if (CONTROL_ACCOUNTS.includes(cat.code)) throw new HrError(`${cat.name} cannot be claimed by staff: it settles supplier stock through Purchasing`);
+    if ((await fixedAssetCodes(tx, [cat.code])).length) throw new HrError(`${cat.name} posts to a fixed-asset account; an asset bought by staff is registered under Accounting → Fixed assets`);
     const claimNo = await nextNumber(tx, "CLM");
     const [row] = await tx
       .insert(schema.expenseClaims)

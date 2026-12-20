@@ -13,6 +13,10 @@
  * journals are the one ledger-sourced item: they now must name the supplier or customer, and are listed apart.
  *
  * Reconciliations are as at now: documents hold their current state, not their state on a past date.
+ *   1500 Fixed assets  = cost of assets in the register + supplier-invoice lines on asset accounts not yet
+ *                        registered
+ *   1510 Accumulated   = depreciation in the register (opening + runs + disposal catch-ups) of assets held
+ *
  * GRNI (2100) is not reconciled here yet; it is listed as a known gap in the Phase 0 notes.
  */
 import { sql } from "drizzle-orm";
@@ -22,10 +26,11 @@ import { toSen } from "@/lib/money";
 import { inventoryValuation } from "./analytics/inventory";
 import { openingInventoryPreview } from "./accounting";
 import { unpostedShopifyStockDays } from "./stock-posting";
+import { registerTotals, unregisteredInvoiceLines } from "./fixed-assets-queries";
 
 export type ReconItem = { label: string; amountSen: number; detail?: string };
 export type Reconciliation = {
-  key: "receivables" | "payables" | "inventory";
+  key: "receivables" | "payables" | "inventory" | "asset_cost" | "asset_depreciation";
   code: string;
   name: string;
   /** Ledger balance in the account's natural sign (debit for 1100/1200, credit for 2000). */
@@ -305,7 +310,56 @@ export async function reconcileInventory(): Promise<
   };
 }
 
+/* ───────────────────────────── Fixed assets ───────────────────────────── */
+
+async function categoryAccountCodes() {
+  const r = await db().execute<{ cost: string[] | null; accumulated: string[] | null }>(sql`
+    SELECT array_agg(DISTINCT ca.code) AS cost, array_agg(DISTINCT aa.code) AS accumulated
+    FROM asset_categories c JOIN accounts ca ON ca.id = c.cost_account_id JOIN accounts aa ON aa.id = c.accumulated_account_id`);
+  return { cost: r.rows[0]?.cost ?? [], accumulated: r.rows[0]?.accumulated ?? [] };
+}
+
+export async function reconcileFixedAssets(): Promise<{ cost: Reconciliation; depreciation: Reconciliation; unregistered: Awaited<ReturnType<typeof unregisteredInvoiceLines>> }> {
+  const [codes, totals, unregistered] = await Promise.all([categoryAccountCodes(), registerTotals(), unregisteredInvoiceLines()]);
+  const glCost = (await Promise.all(codes.cost.map((c) => glBalance(c, 1)))).reduce((a, b) => a + b, 0);
+  const glAccumulated = (await Promise.all(codes.accumulated.map((c) => glBalance(c, -1)))).reduce((a, b) => a + b, 0);
+  const unregisteredSen = unregistered.reduce((a, l) => a + l.amountSen, 0);
+  const costItems: ReconItem[] = unregistered.length
+    ? [{ label: "Bought on supplier invoices, not yet in the register", amountSen: unregisteredSen, detail: `${unregistered.length} invoice line${unregistered.length === 1 ? "" : "s"}` }]
+    : [];
+  const costDiff = glCost - totals.costSen - unregisteredSen;
+  const accDiff = glAccumulated - totals.accumulatedSen;
+  return {
+    cost: {
+      key: "asset_cost",
+      code: codes.cost.join(", ") || "1500",
+      name: "Fixed assets at cost",
+      glSen: glCost,
+      subledgerLabel: "Cost of assets in the register",
+      subledgerSen: totals.costSen,
+      items: costItems,
+      differenceSen: costDiff,
+      toleranceSen: 0,
+      status: statusOf(costDiff),
+    },
+    depreciation: {
+      key: "asset_depreciation",
+      code: codes.accumulated.join(", ") || "1510",
+      name: "Accumulated depreciation",
+      glSen: glAccumulated,
+      subledgerLabel: "Depreciation in the register",
+      subledgerSen: totals.accumulatedSen,
+      items: [],
+      differenceSen: accDiff,
+      toleranceSen: 0,
+      status: statusOf(accDiff),
+    },
+    unregistered,
+  };
+}
+
 export async function reconcileAll() {
-  const [receivables, payables, inventory] = await Promise.all([reconcileReceivables(), reconcilePayables(), reconcileInventory()]);
-  return { receivables, payables, inventory, allClear: [receivables, payables, inventory].every((r) => r.status !== "difference") };
+  const [receivables, payables, inventory, assets] = await Promise.all([reconcileReceivables(), reconcilePayables(), reconcileInventory(), reconcileFixedAssets()]);
+  const all = [receivables, payables, inventory, assets.cost, assets.depreciation];
+  return { receivables, payables, inventory, assetCost: assets.cost, assetDepreciation: assets.depreciation, allClear: all.every((r) => r.status !== "difference") };
 }

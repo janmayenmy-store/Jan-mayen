@@ -6,7 +6,7 @@
  */
 import { eq } from "drizzle-orm";
 import { closeDb, db, schema, type DbOrTx } from "./index";
-import { CHART_OF_ACCOUNTS, EXPENSE_CATEGORIES, GATEWAY_FEE_RULES, LEAVE_TYPES, PAY_ITEM_TYPES, TAX_CODES } from "./seed-data";
+import { ASSET_CATEGORIES, CHART_OF_ACCOUNTS, EXPENSE_CATEGORIES, GATEWAY_FEE_RULES, LEAVE_TYPES, PAY_ITEM_TYPES, TAX_CODES } from "./seed-data";
 import { DEFAULT_RULES_EFFECTIVE, DEFAULT_RULES_NAME, SOURCES, defaultRules } from "../services/payroll/default-rules";
 
 export async function seedReferenceData(tx: DbOrTx = db()) {
@@ -24,6 +24,18 @@ export async function seedReferenceData(tx: DbOrTx = db()) {
       .insert(schema.expenseCategories)
       .values({ name: c.name, accountId: byCode.get(c.accountCode)!, isMarketing: !!c.isMarketing })
       .onConflictDoNothing({ target: schema.expenseCategories.name });
+  }
+  for (const c of ASSET_CATEGORIES) {
+    await tx
+      .insert(schema.assetCategories)
+      .values({
+        name: c.name,
+        costAccountId: byCode.get(c.costAccount)!,
+        accumulatedAccountId: byCode.get(c.accumulatedAccount)!,
+        expenseAccountId: byCode.get(c.expenseAccount)!,
+        defaultLifeMonths: c.lifeMonths,
+      })
+      .onConflictDoNothing({ target: schema.assetCategories.name });
   }
   for (const t of TAX_CODES) await tx.insert(schema.taxCodes).values(t).onConflictDoNothing({ target: schema.taxCodes.code });
   for (const g of GATEWAY_FEE_RULES) await tx.insert(schema.gatewayFeeRules).values(g).onConflictDoNothing({ target: schema.gatewayFeeRules.gateway });

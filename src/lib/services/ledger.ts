@@ -78,6 +78,19 @@ export function normaliseLines(lines: LedgerLine[]): LedgerLine[] {
   return out;
 }
 
+/** The codes among `codes` that are fixed-asset accounts (kept in step with the asset register). */
+export async function fixedAssetCodes(tx: DbOrTx, codes: string[]): Promise<string[]> {
+  if (!codes.length) return [];
+  const rows = await tx
+    .select({ code: schema.accounts.code })
+    .from(schema.accounts)
+    .where(and(inArray(schema.accounts.code, [...new Set(codes)]), eq(schema.accounts.subtype, "fixed_asset")));
+  return rows.map((r) => r.code);
+}
+
+export const FIXED_ASSET_ACCOUNT_MESSAGE = (code: string) =>
+  `Account ${code} is a fixed-asset account: register assets, run depreciation and record disposals under Accounting → Fixed assets, so the register and the ledger stay equal`;
+
 export async function lockDate(tx: DbOrTx): Promise<string | null> {
   const s = await getSettings("accounting", tx);
   return s.lockDate || null;

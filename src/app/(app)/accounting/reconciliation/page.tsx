@@ -53,13 +53,13 @@ function Bridge({ r }: { r: Reconciliation }) {
 export default async function ReconciliationPage() {
   const user = await requireUser("accounting.view");
   const manage = can(user.role, "accounting.manage");
-  const { receivables: ar, payables: ap, inventory: inv, allClear } = await reconcileAll();
+  const { receivables: ar, payables: ap, inventory: inv, assetCost, assetDepreciation, allClear } = await reconcileAll();
   const legacy = ap.rows.filter((r) => r.legacyExpenseSen);
 
   return (
     <div className="space-y-6">
       <Notice tone={allClear ? "positive" : "caution"} title={allClear ? "Each control account agrees with its subledger" : "At least one control account does not agree with its subledger"}>
-        Receivables, payables and inventory in the ledger are compared with the documents behind them: orders, supplier invoices and payments, and stock on hand. Timing items are listed; anything left is an unexplained difference to investigate before the period is locked. Figures are as at now. Goods received not invoiced (2100) is not reconciled here yet.
+        Receivables, payables, inventory and fixed assets in the ledger are compared with the documents behind them: orders, supplier invoices and payments, stock on hand and the asset register. Timing items are listed; anything left is an unexplained difference to investigate before the period is locked. Figures are as at now. Goods received not invoiced (2100) is not reconciled here yet.
       </Notice>
 
       <Card>
@@ -183,6 +183,41 @@ export default async function ReconciliationPage() {
               </tbody>
             </Table>
           )}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title={`${assetCost.code} Fixed assets at cost`}
+          description="Cost of the assets in the register that are still held, compared with the fixed-asset cost accounts."
+          actions={<StatusBadge r={assetCost} />}
+        />
+        <CardBody className="space-y-4">
+          <Bridge r={assetCost} />
+          {assetCost.items.length > 0 && (
+            <p className="text-[12.5px] text-graphite">
+              <Link href="/accounting/assets" className="font-semibold hover:underline">
+                Register the invoice lines
+              </Link>{" "}
+              listed on the Fixed assets page so they are depreciated.
+            </p>
+          )}
+          {assetCost.differenceSen !== 0 && (
+            <p className="text-[12.5px] text-graphite">
+              A difference usually means a cost posted before the register existed. Register it on the Fixed assets page as &ldquo;Already in the ledger&rdquo;.
+            </p>
+          )}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title={`${assetDepreciation.code} Accumulated depreciation`}
+          description="Depreciation the register has charged on assets still held, compared with the accumulated depreciation accounts."
+          actions={<StatusBadge r={assetDepreciation} />}
+        />
+        <CardBody>
+          <Bridge r={assetDepreciation} />
         </CardBody>
       </Card>
     </div>

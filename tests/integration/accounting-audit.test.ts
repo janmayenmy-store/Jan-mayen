@@ -35,6 +35,7 @@ import {
   setPurchaseOrderStatus,
 } from "@/lib/services/purchasing";
 import { balanceSheet, profitAndLoss, trialBalance } from "@/lib/services/analytics/finance";
+import { createAsset, runDepreciation } from "@/lib/services/fixed-assets";
 import { inventoryValuation } from "@/lib/services/analytics/inventory";
 import { saveSettings } from "@/lib/settings";
 import { CUSTOMER, FakeShopifyClient, ITEM_S, ITEM_XS, ORDER_1002, PRODUCT, SHOP, VARIANTS, V_XS, levels, page } from "../fixtures/shopify";
@@ -231,12 +232,16 @@ describe("Accounting engine validation", () => {
     ]);
   });
 
-  it("Test 6: equipment and depreciation can only be booked by manual journal (no fixed asset register)", async () => {
-    const tables = (await db().execute(sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename ILIKE '%asset%'`)).rows;
-    expect(tables).toEqual([]);
-    await createManualJournal(userId, { date: "2026-12-12", description: "Office equipment", lines: [{ accountCode: "1500", debit: 6000 }, { accountCode: "1010", credit: 6000 }] });
-    // RM 6,000 over 60 months, nil residual = RM 100 a month: worked out by the user, not the system.
-    await createManualJournal(userId, { date: "2026-12-31", description: "Depreciation, December", lines: [{ accountCode: "6900", debit: 100 }, { accountCode: "1510", credit: 100 }] });
+  it("Test 6: equipment bought from the bank is registered and depreciated by the monthly run, RM 100 a month", async () => {
+    // Before Phase 1 this could only be done by manual journal; fixed-asset accounts now refuse manual postings.
+    await expect(
+      createManualJournal(userId, { date: "2026-12-12", description: "Office equipment", lines: [{ accountCode: "1500", debit: 6000 }, { accountCode: "1010", credit: 6000 }] }),
+    ).rejects.toThrow(/fixed-asset account/);
+    const [cat] = await db().select().from(schema.assetCategories).where(eq(schema.assetCategories.name, "Office equipment"));
+    await createAsset(userId, { name: "Office equipment", categoryId: cat.id, acquisitionDate: "2026-12-12", cost: 6000, usefulLifeMonths: 60, funding: "bank", bankAccountId });
+    // RM 6,000 over 60 months, nil residual = RM 100 a month, worked out by the system.
+    const run = await runDepreciation(userId, "2026-12");
+    expect(run.total).toBe("100.00");
     expect([await bal("1500"), await bal("1510"), await bal("6900")]).toEqual([6000, -100, 100]);
   });
 

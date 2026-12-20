@@ -1181,6 +1181,109 @@ export const einvoiceDocuments = pgTable(
   (t) => [uniqueIndex("einvoice_source_uq").on(t.documentType, t.sourceType, t.sourceId)],
 );
 
+/* ───────────────────────────── Fixed assets ───────────────────────────── */
+
+export const assetCategories = pgTable("asset_categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  costAccountId: uuid("cost_account_id")
+    .notNull()
+    .references(() => accounts.id),
+  accumulatedAccountId: uuid("accumulated_account_id")
+    .notNull()
+    .references(() => accounts.id),
+  expenseAccountId: uuid("expense_account_id")
+    .notNull()
+    .references(() => accounts.id),
+  defaultLifeMonths: integer("default_life_months").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/**
+ * One row per asset. Cost and accumulated depreciation are tracked here and in the ledger; the fixed-asset
+ * reconciliation compares the two. Funding says how the cost reached the ledger:
+ *   bank             the asset's own entry: Dr cost / Cr bank
+ *   supplier_invoice the linked supplier-invoice line already posted Dr cost / Cr payables
+ *   existing         already in the ledger from entries made before the register (no entry)
+ *   opening          brought in at go-live: Dr cost, Cr accumulated depreciation, Cr opening balance equity
+ */
+export const fixedAssets = pgTable(
+  "fixed_assets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    assetNo: text("asset_no").notNull().unique(),
+    name: text("name").notNull(),
+    description: text("description"),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => assetCategories.id),
+    serialNo: text("serial_no"),
+    location: text("location"),
+    supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    acquisitionDate: date("acquisition_date").notNull(),
+    /** First day of the first month depreciated. */
+    depreciationStart: date("depreciation_start").notNull(),
+    cost: money("cost").notNull(),
+    residualValue: money("residual_value").notNull().default("0"),
+    usefulLifeMonths: integer("useful_life_months").notNull(),
+    /** Depreciation charged before the asset entered the register ("existing" and "opening" funding). */
+    openingAccumulated: money("opening_accumulated").notNull().default("0"),
+    /** Month (first day) up to which openingAccumulated was charged; the schedule continues from the month after. */
+    openingThrough: date("opening_through"),
+    funding: text("funding").$type<"bank" | "supplier_invoice" | "existing" | "opening">().notNull(),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id),
+    supplierInvoiceLineId: uuid("supplier_invoice_line_id").references(() => supplierInvoiceLines.id),
+    status: text("status").$type<"active" | "disposed" | "cancelled">().notNull().default("active"),
+    disposalDate: date("disposal_date"),
+    disposalProceeds: money("disposal_proceeds"),
+    disposalNote: text("disposal_note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("fixed_assets_si_line_uq").on(t.supplierInvoiceLineId).where(sql`${t.status} <> 'cancelled'`),
+    index("fixed_assets_category_idx").on(t.categoryId),
+    check("fixed_assets_cost_ck", sql`${t.cost} > 0 AND ${t.residualValue} >= 0 AND ${t.residualValue} < ${t.cost} AND ${t.usefulLifeMonths} > 0`),
+  ],
+);
+
+/** A month's depreciation: one journal entry (source "depreciation"), with each asset's share in the lines. */
+export const depreciationRuns = pgTable(
+  "depreciation_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** First day of the month depreciated. */
+    period: date("period").notNull(),
+    status: text("status").$type<"posted" | "reversed">().notNull().default("posted"),
+    total: money("total").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    reversedAt: ts("reversed_at"),
+  },
+  (t) => [uniqueIndex("depreciation_runs_period_uq").on(t.period).where(sql`${t.status} = 'posted'`)],
+);
+
+export const depreciationLines = pgTable(
+  "depreciation_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** A monthly run, or null for the catch-up charged when an asset is disposed of. */
+    runId: uuid("run_id").references(() => depreciationRuns.id),
+    assetId: uuid("asset_id")
+      .notNull()
+      .references(() => fixedAssets.id),
+    /** Last month (first day) this line brings the asset's depreciation up to. */
+    throughPeriod: date("through_period").notNull(),
+    amount: money("amount").notNull(),
+    /** False once the run it belongs to is reversed. */
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index("depreciation_lines_asset_idx").on(t.assetId), index("depreciation_lines_run_idx").on(t.runId)],
+);
+
 /* ───────────────────────────── Marketing & social ───────────────────────────── */
 
 export const campaigns = pgTable(

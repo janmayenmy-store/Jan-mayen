@@ -3,7 +3,7 @@
  *
  *   1. every journal entry balances and has at least two lines;
  *   2. total debits equal total credits (the trial balance balances);
- *   3. receivables, payables and inventory reconcile to their subledgers (gate 1);
+ *   3. receivables, payables, inventory and fixed assets reconcile to their subledgers;
  *   4. with --manifest FILE: every table has at least the rows counted when the backup was taken.
  *
  *   node dist/scripts/verify.mjs [--manifest backup.manifest.json] [--json]
@@ -33,7 +33,7 @@ export async function verifyDatabase(manifest?: { tables: Record<string, number>
   checks.push({ name: "Trial balance balances", ok: tb.dr === tb.cr, detail: `${tb.entries} entries; debits RM ${tb.dr}, credits RM ${tb.cr}` });
 
   const rec = await reconcileAll();
-  for (const r of [rec.receivables, rec.payables, rec.inventory]) {
+  for (const r of [rec.receivables, rec.payables, rec.inventory, rec.assetCost, rec.assetDepreciation]) {
     checks.push({
       name: `${r.code} ${r.name} reconciles`,
       ok: r.status !== "difference",
