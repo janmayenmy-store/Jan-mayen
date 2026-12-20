@@ -2,7 +2,7 @@ import { z } from "zod";
 import { inArray } from "drizzle-orm";
 import { badRequest, route, zDate, zMoney } from "@/lib/api";
 import { db, schema } from "@/lib/db";
-import { createManualJournal } from "@/lib/services/accounting";
+import { submitForPosting, submitResponse } from "@/lib/services/approvals";
 
 const body = z.object({
   date: zDate,
@@ -24,7 +24,10 @@ const body = z.object({
     .min(2, "A journal needs at least two lines"),
 });
 
-/** Manual journal on the management ledger. Balanced debits and credits; the period lock and control-account rules are enforced. */
+/**
+ * Manual journal on the management ledger. Balanced debits and credits; the period lock and control-account rules are
+ * enforced. At or above the approval threshold it is held for a second person's approval instead of posted.
+ */
 export const POST = route({ permission: "accounting.manage", body }, async ({ body, user }) => {
   const emails = [...new Set(body.lines.map((l) => l.customerEmail).filter((e): e is string => !!e))];
   const customers = emails.length ? await db().select({ id: schema.customers.id, email: schema.customers.email }).from(schema.customers).where(inArray(schema.customers.email, emails)) : [];
@@ -35,7 +38,7 @@ export const POST = route({ permission: "accounting.manage", body }, async ({ bo
     if (ids.length === 0) throw badRequest(`No customer has the email ${e}`);
     if (ids.length > 1) throw badRequest(`More than one customer has the email ${e}; merge them in Shopify first`);
   }
-  const res = await createManualJournal(user.id, {
+  const res = await submitForPosting("manual_journal", {
     date: body.date,
     description: body.description,
     controlReason: body.controlReason ?? null,
@@ -47,6 +50,6 @@ export const POST = route({ permission: "accounting.manage", body }, async ({ bo
       supplierId: l.supplierId ?? null,
       customerId: l.customerEmail ? byEmail.get(l.customerEmail)![0] : null,
     })),
-  });
-  return { id: res?.id, entryNo: res?.entryNo, message: `Posted ${res?.entryNo}.` };
+  }, user);
+  return submitResponse(res);
 });

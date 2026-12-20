@@ -99,7 +99,7 @@ export async function lockDate(tx: DbOrTx): Promise<string | null> {
 async function openDate(tx: DbOrTx, date: string, shift: boolean): Promise<string> {
   const lock = await lockDate(tx);
   if (!lock || date > lock) return date;
-  if (!shift) throw new LedgerError(`The accounting period is locked up to ${lock}. Choose a later date or ask Finance to reopen the period.`);
+  if (!shift) throw new LedgerError(`The accounting period is locked up to ${lock}. Choose a later date, or ask a Finance Manager to reopen the period.`);
   return addDays(lock, 1);
 }
 

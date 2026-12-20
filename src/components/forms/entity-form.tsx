@@ -83,9 +83,11 @@ export function EntityForm({
     setError(null);
     setSaved(false);
     try {
-      const res = await api<{ id?: string; message?: string }>(url, { method, body: { ...toPayload(fields, values), ...extra } });
+      const res = await api<{ id?: string; message?: string; pending?: boolean; redirect?: string }>(url, { method, body: { ...toPayload(fields, values), ...extra } });
       onSaved?.(res);
-      if (redirectTemplate) router.push(redirectTemplate.replace("{id}", String(res?.id ?? "")));
+      // A posting held for approval goes to its approval request instead.
+      if (res?.pending && res.redirect) router.push(res.redirect);
+      else if (redirectTemplate) router.push(redirectTemplate.replace("{id}", String(res?.id ?? "")));
       else setSaved(res?.message ?? true);
       router.refresh();
     } catch (err) {

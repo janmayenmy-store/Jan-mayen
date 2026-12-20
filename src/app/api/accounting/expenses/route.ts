@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { route, zDate, zMoney, zUuid } from "@/lib/api";
-import { createExpense } from "@/lib/services/accounting";
+import { submitForPosting, submitResponse } from "@/lib/services/approvals";
 
 const optUuid = z.union([zUuid, z.literal(""), z.null()]).optional().transform((v) => v || null);
 
@@ -18,8 +18,7 @@ const body = z.object({
   reference: z.string().trim().max(120).nullable().optional(),
 });
 
-/** Records an expense and posts it: Dr expense account / Cr bank, cash, payables or accruals. */
+/** Records an expense and posts it (Dr expense account / Cr bank, cash, payables or accruals), or holds it for approval at or above the threshold. */
 export const POST = route({ permission: "accounting.manage", body }, async ({ body, user }) => {
-  const exp = await createExpense(user.id, { ...body, taxAmount: body.taxAmount ?? 0 });
-  return { id: exp.id, message: `Recorded ${exp.expenseNo}.` };
+  return submitResponse(await submitForPosting("expense", { ...body, taxAmount: body.taxAmount ?? 0 }, user));
 });

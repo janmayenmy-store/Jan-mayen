@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { BarList } from "@/components/charts/kpi";
 import { ActionButton } from "@/components/forms/action-button";
+import { PendingApprovals } from "@/components/accounting/approval-notice";
+import { listApprovals } from "@/lib/services/approvals";
 import { PeriodFilter, SearchBox, SelectFilter } from "@/components/forms/filters";
 import { ExportLinks } from "@/components/export-links";
 import { Badge, Card, CardBody, CardHeader, EmptyState, LinkButton, Pagination, Table } from "@/components/ui";
@@ -22,11 +24,14 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
   const params = await readParams(searchParams);
   const period = parsePeriod(params, "mtd");
   const page = pageNumber(params);
-  const [data, categories, byCategory] = await Promise.all([
+  const [data, categories, byCategory, pendingAll] = await Promise.all([
     listExpenses({ from: period.start, to: period.end, category: params.category, status: params.status, q: params.q, page }),
     expenseCategoryOptions(),
     expensesByCategory(period),
+    listApprovals({ status: "pending" }),
   ]);
+  const pending = pendingAll.filter((a) => a.documentType === "expense" || a.documentType === "expense_void");
+  const voidWaiting = new Set(pending.filter((a) => a.documentType === "expense_void").map((a) => a.documentId));
   const manage = can(user.role, "accounting.manage");
   const qs = new URLSearchParams(Object.entries({ period: params.period, from: params.from, to: params.to, category: params.category, status: params.status, q: params.q }).filter(([, v]) => v) as [string, string][]).toString();
   const marketing = byCategory.filter((c) => c.isMarketing).reduce((a, c) => a + c.amount, 0);
@@ -50,6 +55,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
           )}
         </div>
       </div>
+
+      <PendingApprovals approvals={pending} />
 
       <div className="grid gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">
@@ -107,7 +114,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
                         {e.tax > 0 && <div className="text-[11.5px] text-mist">incl. {formatMYR(e.tax)} tax</div>}
                       </td>
                       <td className="r">
-                        {manage && e.status === "posted" && (
+                        {manage && e.status === "posted" && voidWaiting.has(e.id) && <span className="text-[11.5px] text-caution">Void waiting for approval</span>}
+                        {manage && e.status === "posted" && !voidWaiting.has(e.id) && (
                           <ActionButton url={`/api/accounting/expenses/${e.id}/void`} prompt={`Void ${e.expenseNo}? Its posting will be reversed. Give a reason:`} size="sm" variant="ghost">
                             Void
                           </ActionButton>

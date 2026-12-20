@@ -7,6 +7,7 @@ const TABS = [
   { href: "/accounting/statements", label: "Statements" },
   { href: "/accounting/journal", label: "Journal" },
   { href: "/accounting/expenses", label: "Expenses" },
+  { href: "/accounting/approvals", label: "Approvals" },
   { href: "/accounting/bank", label: "Bank" },
   { href: "/accounting/assets", label: "Fixed assets" },
   { href: "/accounting/exchange-rates", label: "Exchange rates" },

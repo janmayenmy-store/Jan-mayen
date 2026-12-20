@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import Papa from "papaparse";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { db, schema } from "@/lib/db";
+import { db, schema, type Tx } from "@/lib/db";
 import { ACC, CONTROL_ACCOUNTS } from "@/lib/db/seed-data";
 import { DomainError } from "@/lib/errors";
 import { addDays, localDate, periodBounds, type Period } from "@/lib/dates";
@@ -40,6 +40,10 @@ export type ExpenseInput = {
 };
 
 export async function createExpense(userId: string, input: ExpenseInput) {
+  return db().transaction((tx) => createExpenseTx(tx, userId, input));
+}
+
+export async function createExpenseTx(tx: Tx, userId: string, input: ExpenseInput) {
   const amountSen = toSen(input.amount);
   const taxSen = toSen(input.taxAmount ?? 0);
   if (amountSen <= 0) throw new AccountingError("Enter the expense amount");
@@ -47,7 +51,7 @@ export async function createExpense(userId: string, input: ExpenseInput) {
   if ((input.paymentMethod === "bank" || input.paymentMethod === "card") && !input.bankAccountId) throw new AccountingError("Choose the bank or card account it was paid from");
   const owedToSupplier = input.paymentMethod === "unpaid" && !!input.supplierId;
   if (owedToSupplier && !input.reference?.trim()) throw new AccountingError("Enter the supplier's invoice number as the reference: an unpaid bill from a supplier is recorded as a supplier invoice");
-  return db().transaction(async (tx) => {
+  {
     const [cat] = await tx
       .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code })
       .from(schema.expenseCategories)
@@ -135,11 +139,15 @@ export async function createExpense(userId: string, input: ExpenseInput) {
     }
     await audit({ userId, action: "accounting.expense.create", entityType: "expense", entityId: exp.id, summary: `${expenseNo} RM ${fromSen(totalSen)} ${cat.name}` }, tx);
     return exp;
-  });
+  }
 }
 
 export async function voidExpense(id: string, userId: string, reason: string) {
-  return db().transaction(async (tx) => {
+  return db().transaction((tx) => voidExpenseTx(tx, id, userId, reason));
+}
+
+export async function voidExpenseTx(tx: Tx, id: string, userId: string, reason: string) {
+  {
     const [exp] = await tx.select().from(schema.expenses).where(eq(schema.expenses.id, id)).for("update").limit(1);
     if (!exp) throw new AccountingError("Expense not found");
     if (exp.status === "void") throw new AccountingError("Already void");
@@ -157,7 +165,8 @@ export async function voidExpense(id: string, userId: string, reason: string) {
     if (je) await reverseEntry(tx, je.id, localDate(), userId, reason || "Expense voided");
     await tx.update(schema.expenses).set({ status: "void" }).where(eq(schema.expenses.id, id));
     await audit({ userId, action: "accounting.expense.void", entityType: "expense", entityId: id, summary: `${exp.expenseNo}: ${reason}` }, tx);
-  });
+    return exp;
+  }
 }
 
 /**
@@ -239,7 +248,13 @@ const JOURNAL_BLOCKED: Record<string, string> = {
  * supplier or customer and carry a written reason, so the subledgers can include them; inventory and GRNI
  * cannot be journalled. The database enforces the same rules.
  */
-export async function createManualJournal(userId: string, input: { date: string; description: string; lines: ManualJournalLine[]; controlReason?: string | null }) {
+export type ManualJournalInput = { date: string; description: string; lines: ManualJournalLine[]; controlReason?: string | null };
+
+export async function createManualJournal(userId: string, input: ManualJournalInput) {
+  return db().transaction((tx) => createManualJournalTx(tx, userId, input));
+}
+
+export async function createManualJournalTx(tx: Tx, userId: string, input: ManualJournalInput) {
   const lines = input.lines.map((l) => ({
     account: l.accountCode,
     debit: toSen(l.debit ?? 0),
@@ -260,7 +275,7 @@ export async function createManualJournal(userId: string, input: { date: string;
   const touchesControl = lines.some((l) => CONTROL_ACCOUNTS.includes(l.account));
   const reason = input.controlReason?.trim() ?? "";
   if (touchesControl && reason.length < 10) throw new AccountingError("Explain why payables or receivables are being adjusted by journal (at least 10 characters); the reason is kept with the entry and in the audit log");
-  return db().transaction(async (tx) => {
+  {
     const assetCodes = await fixedAssetCodes(tx, lines.map((l) => l.account));
     if (assetCodes.length) throw new AccountingError(FIXED_ASSET_ACCOUNT_MESSAGE(assetCodes[0]));
     const supplierIds = [...new Set(lines.map((l) => l.supplierId).filter((x): x is string => !!x))];
@@ -278,18 +293,20 @@ export async function createManualJournal(userId: string, input: { date: string;
     const res = await postEntry(tx, { date: input.date, description, sourceType: "manual", sourceId: ref, lines, userId });
     await audit({ userId, action: touchesControl ? "accounting.journal.control_adjustment" : "accounting.journal.create", entityType: "journal_entry", entityId: res?.id, summary: touchesControl ? `${ref} RM ${fromSen(dr)}; reason: ${reason}` : `${ref} RM ${fromSen(dr)}` }, tx);
     return res;
-  });
+  }
 }
 
 export async function reverseJournal(entryId: string, userId: string, reason: string, date = localDate()) {
-  return db().transaction(async (tx) => {
-    const [je] = await tx.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, entryId)).limit(1);
-    if (!je) throw new AccountingError("Journal entry not found");
-    if (je.sourceType !== "manual") throw new AccountingError("Only manual journals can be reversed here. Void or correct the source document instead.");
-    const res = await reverseEntry(tx, entryId, date, userId, reason);
-    await audit({ userId, action: "accounting.journal.reverse", entityType: "journal_entry", entityId: entryId, summary: reason }, tx);
-    return res;
-  });
+  return db().transaction((tx) => reverseJournalTx(tx, entryId, userId, reason, date));
+}
+
+export async function reverseJournalTx(tx: Tx, entryId: string, userId: string, reason: string, date = localDate()) {
+  const [je] = await tx.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, entryId)).limit(1);
+  if (!je) throw new AccountingError("Journal entry not found");
+  if (je.sourceType !== "manual") throw new AccountingError("Only manual journals can be reversed here. Void or correct the source document instead.");
+  const res = await reverseEntry(tx, entryId, date, userId, reason);
+  await audit({ userId, action: "accounting.journal.reverse", entityType: "journal_entry", entityId: entryId, summary: reason }, tx);
+  return res;
 }
 
 /* ───────────────────────────── Opening inventory ───────────────────────────── */

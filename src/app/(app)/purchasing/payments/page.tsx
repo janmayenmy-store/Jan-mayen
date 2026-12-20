@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { SelectFilter } from "@/components/forms/filters";
 import { ActionButton } from "@/components/forms/action-button";
+import { PendingApprovals } from "@/components/accounting/approval-notice";
+import { listApprovals } from "@/lib/services/approvals";
 import { Badge, Card, CardBody, EmptyState, LinkButton, Table } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
@@ -15,7 +17,9 @@ export const metadata = { title: "Supplier payments" };
 export default async function PaymentsPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser("accounting.view");
   const params = await readParams(searchParams);
-  const [rows, suppliers] = await Promise.all([listPayments({ supplierId: params.supplier }), supplierOptions(false)]);
+  const [rows, suppliers, pendingAll] = await Promise.all([listPayments({ supplierId: params.supplier }), supplierOptions(false), listApprovals({ status: "pending" })]);
+  const pending = pendingAll.filter((a) => (a.documentType === "supplier_payment" && (!params.supplier || a.payload.supplierId === params.supplier)) || a.documentType === "supplier_payment_void");
+  const voidWaiting = new Set(pending.filter((a) => a.documentType === "supplier_payment_void").map((a) => a.documentId));
   const manage = can(user.role, "accounting.manage");
   return (
     <>
@@ -27,6 +31,11 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
           </LinkButton>
         )}
       </div>
+      {pending.length > 0 && (
+        <div className="mb-4">
+          <PendingApprovals approvals={pending} title="Payments and voids waiting for approval" />
+        </div>
+      )}
       <Card>
         <CardBody className="p-0">
           {rows.length === 0 ? (
@@ -79,7 +88,8 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
                       </td>
                       {manage && (
                         <td className="r">
-                          {!isVoid && (
+                          {!isVoid && voidWaiting.has(p.id) && <span className="text-[11.5px] text-caution">Void waiting for approval</span>}
+                          {!isVoid && !voidWaiting.has(p.id) && (
                             <ActionButton
                               url={`/api/purchasing/payments/${p.id}/void`}
                               size="sm"

@@ -12,6 +12,7 @@ function hrefFor(entityType: string | null, entityId: string | null) {
     sync: `/settings/sync`,
     report: `/reports/${entityId}`,
     purchase_order: `/purchasing/orders/${entityId}`,
+    approval_request: `/accounting/approvals/${entityId}`,
   };
   return map[entityType] ?? null;
 }

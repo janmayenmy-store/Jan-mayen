@@ -2063,3 +2063,67 @@ export const payrollItemLines = pgTable(
   },
   (t) => [index("payroll_item_lines_item_idx").on(t.itemId)],
 );
+
+/* ───────────────────────────── Approvals ───────────────────────────── */
+
+export const APPROVAL_TYPES = [
+  "manual_journal",
+  "journal_reversal",
+  "expense",
+  "expense_void",
+  "supplier_invoice",
+  "supplier_invoice_void",
+  "supplier_payment",
+  "supplier_payment_void",
+] as const;
+export type ApprovalType = (typeof APPROVAL_TYPES)[number];
+
+/**
+ * A posting held for a second person's approval. Nothing reaches the ledger until it is approved: the
+ * approver's action runs the posting with the request's stored input, in the same transaction that marks it
+ * approved. The database refuses a decision by the person who requested or prepared it.
+ */
+export const approvalRequests = pgTable(
+  "approval_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestNo: text("request_no").notNull().unique(),
+    documentType: text("document_type").$type<ApprovalType>().notNull(),
+    /** The validated input the posting runs with (journal lines, expense, payment and allocations, void reason). */
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    /** The existing record it acts on: the draft supplier invoice to post, or the document to void or reverse. */
+    documentId: uuid("document_id"),
+    /** Ringgit at stake: total debits, the expense or invoice total, or the payment. */
+    amountMyr: money("amount_myr").notNull(),
+    summary: text("summary").notNull(),
+    status: text("status").$type<"pending" | "approved" | "rejected" | "cancelled">().notNull().default("pending"),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => users.id),
+    /** Who prepared the record: the creator of a draft supplier invoice, otherwise the requester. */
+    preparedBy: uuid("prepared_by")
+      .notNull()
+      .references(() => users.id),
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    decidedBy: uuid("decided_by").references(() => users.id),
+    decidedAt: ts("decided_at"),
+    /** The approver's note, or the reason for a rejection or cancellation. */
+    decisionNote: text("decision_note"),
+    /** What the approval posted: the expense, journal entry or payment, and its number. */
+    resultType: text("result_type"),
+    resultId: uuid("result_id"),
+    resultRef: text("result_ref"),
+  },
+  (t) => [
+    index("approval_requests_status_idx").on(t.status, t.requestedAt),
+    index("approval_requests_document_idx").on(t.documentId),
+    index("approval_requests_result_idx").on(t.resultType, t.resultId),
+    uniqueIndex("approval_requests_one_pending_uq").on(t.documentType, t.documentId).where(sql`status = 'pending' AND document_id IS NOT NULL`),
+    check("approval_requests_type_check", sql`document_type IN ('manual_journal', 'journal_reversal', 'expense', 'expense_void', 'supplier_invoice', 'supplier_invoice_void', 'supplier_payment', 'supplier_payment_void')`),
+    check("approval_requests_status_check", sql`status IN ('pending', 'approved', 'rejected', 'cancelled')`),
+    check("approval_requests_amount_check", sql`amount_myr >= 0`),
+    check("approval_requests_decision_check", sql`(status = 'pending') = (decided_at IS NULL)`),
+    check("approval_requests_no_self_approval", sql`status NOT IN ('approved', 'rejected') OR (decided_by IS NOT NULL AND decided_by <> requested_by AND decided_by <> prepared_by)`),
+    check("approval_requests_result_check", sql`status <> 'approved' OR result_type IS NOT NULL`),
+  ],
+);

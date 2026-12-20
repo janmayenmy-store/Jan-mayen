@@ -9,6 +9,8 @@ import { formatDate, localDate } from "@/lib/dates";
 import { formatMoney, formatMYR, formatNumber } from "@/lib/money";
 import { label } from "@/lib/status";
 import { invoiceDetail } from "@/lib/services/purchasing-queries";
+import { approvalsForRecords } from "@/lib/services/approvals";
+import { ApprovalNotices } from "@/components/accounting/approval-notice";
 import { creditsOnInvoice } from "@/lib/services/supplier-credits-queries";
 import { invoiceTone } from "../../tones";
 
@@ -18,7 +20,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const user = await requireUser("purchasing.view");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const [d, credits] = await Promise.all([invoiceDetail(id), creditsOnInvoice(id)]);
+  const [d, credits, approvals] = await Promise.all([invoiceDetail(id), creditsOnInvoice(id), approvalsForRecords([id])]);
   if (!d) notFound();
   const { inv, supplier, lines } = d;
   const manage = can(user.role, "accounting.manage");
@@ -26,6 +28,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const outstanding = Number(inv.totalMyr) - Number(inv.amountPaidMyr);
   const overdue = open && inv.dueDate < localDate();
   const url = `/api/purchasing/invoices/${id}`;
+  const waiting = approvals.some((a) => a.status === "pending");
 
   return (
     <div className="space-y-6">
@@ -46,7 +49,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {manage && inv.status === "draft" && (
+          {manage && inv.status === "draft" && !waiting && (
             <ActionButton url={url} body={{ action: "post" }} variant="primary" confirm={`Post ${inv.internalNo}? ${formatMYR(inv.totalMyr)} will be recorded as owed to ${supplier.name}.`}>
               Post invoice
             </ActionButton>
@@ -59,7 +62,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           {manage && inv.status !== "draft" && inv.status !== "void" && (
             <LinkButton href={`/purchasing/credit-notes/new?invoice=${id}`}>Record credit note</LinkButton>
           )}
-          {manage && inv.status !== "void" && Number(inv.amountPaidMyr) === 0 && (
+          {manage && inv.status !== "void" && Number(inv.amountPaidMyr) === 0 && !(waiting && inv.status !== "draft") && (
             <ActionButton url={url} body={{ action: "void" }} prompt={inv.status === "draft" ? "Reason for voiding this draft" : "Reason for voiding (the ledger entry will be reversed)"} variant="danger">
               Void
             </ActionButton>
@@ -67,7 +70,8 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         </div>
       </div>
 
-      {inv.status === "draft" && <Notice tone="info">Draft: not yet in accounts payable or the ledger. Check the lines against the supplier&apos;s document, then post.</Notice>}
+      {inv.status === "draft" && !waiting && <Notice tone="info">Draft: not yet in accounts payable or the ledger. Check the lines against the supplier&apos;s document, then post.</Notice>}
+      <ApprovalNotices approvals={approvals} />
 
       <div className="grid gap-5 lg:grid-cols-3 lg:items-start">
         <Card className="lg:col-span-2">

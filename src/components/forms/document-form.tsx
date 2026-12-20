@@ -145,8 +145,9 @@ export function DocumentForm({
             columns.map((c) => [c.name, c.type === "number" || c.type === "money" ? (l[c.name] === "" ? null : Number(l[c.name])) : l[c.name] === "" ? null : l[c.name]]),
           ),
         );
-      const res = await api<{ id?: string }>(url, { method, body: { ...toPayload(fields, header), ...extra, lines: payloadLines } });
-      if (redirectTemplate) router.push(redirectTemplate.replace("{id}", String(res?.id ?? "")));
+      const res = await api<{ id?: string; pending?: boolean; redirect?: string }>(url, { method, body: { ...toPayload(fields, header), ...extra, lines: payloadLines } });
+      if (res?.pending && res.redirect) router.push(res.redirect);
+      else if (redirectTemplate) router.push(redirectTemplate.replace("{id}", String(res?.id ?? "")));
       router.refresh();
     } catch (err) {
       setErrors(fieldErrors(err));

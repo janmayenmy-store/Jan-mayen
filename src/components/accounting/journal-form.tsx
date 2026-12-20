@@ -48,7 +48,7 @@ export function JournalForm({ accounts, suppliers, today, lockDate }: { accounts
     setError(null);
     try {
       const used = lines.filter((l) => l.accountCode || l.debit || l.credit);
-      const res = await api<{ id: string }>("/api/accounting/journal", {
+      const res = await api<{ id?: string; redirect?: string }>("/api/accounting/journal", {
         body: {
           date,
           description,
@@ -63,7 +63,8 @@ export function JournalForm({ accounts, suppliers, today, lockDate }: { accounts
           })),
         },
       });
-      router.push(`/accounting/journal/${res.id}`);
+      // Held for approval: the response points at the approval request.
+      router.push(res.redirect ?? `/accounting/journal/${res.id}`);
       router.refresh();
     } catch (err) {
       setErrors(fieldErrors(err));

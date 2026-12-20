@@ -25,6 +25,25 @@ export const SETTINGS_SCHEMAS = {
     autoPostShopify: z.boolean().default(true),
     sstRegistered: z.boolean().default(false),
   }),
+  /**
+   * Postings that need a second person's approval before they reach the ledger. A type with approval on is held
+   * when its amount in ringgit is at least the threshold (0 = every one). The person who raised or prepared a
+   * document can never approve it. Finance Managers approve up to their limit; Directors and the Super
+   * Administrator have no limit.
+   */
+  approvals: z.object({
+    journalsRequireApproval: z.boolean().default(true),
+    journalThreshold: z.number().min(0).default(0),
+    expensesRequireApproval: z.boolean().default(true),
+    expenseThreshold: z.number().min(0).default(1000),
+    supplierInvoicesRequireApproval: z.boolean().default(true),
+    supplierInvoiceThreshold: z.number().min(0).default(5000),
+    paymentsRequireApproval: z.boolean().default(true),
+    paymentThreshold: z.number().min(0).default(0),
+    /** Voids and reversals of posted documents follow the rule of the document they undo. */
+    voidsRequireApproval: z.boolean().default(true),
+    financeManagerLimit: z.number().min(0).default(20000),
+  }),
   inventory: z.object({
     /** off: Shopify locations are read-only mirrors. push: ERP stock changes at Shopify locations are pushed to Shopify as deltas. */
     shopifyStockMode: z.enum(["mirror", "push"]).default("mirror"),

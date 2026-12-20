@@ -7,6 +7,8 @@ import { can } from "@/lib/auth/rbac";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMYR } from "@/lib/money";
 import { journalDetail, SOURCE_LABEL, sourceHref } from "@/lib/services/accounting-queries";
+import { approvalsForRecords } from "@/lib/services/approvals";
+import { ApprovalNotices } from "@/components/accounting/approval-notice";
 
 export const metadata = { title: "Journal entry" };
 
@@ -14,12 +16,13 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
   const user = await requireUser("accounting.view");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const e = await journalDetail(id);
+  const [e, approvals] = await Promise.all([journalDetail(id), approvalsForRecords([id])]);
   if (!e) notFound();
+  const reversalWaiting = approvals.some((a) => a.status === "pending" && a.documentType === "journal_reversal");
   const href = sourceHref(e.sourceType, e.sourceId, e.orderId);
   const debit = e.lines.reduce((a, l) => a + l.debit, 0);
   const credit = e.lines.reduce((a, l) => a + l.credit, 0);
-  const canReverse = e.sourceType === "manual" && !e.reversedBy && !e.reversalOf && e.status === "posted" && can(user.role, "accounting.manage");
+  const canReverse = e.sourceType === "manual" && !e.reversedBy && !e.reversalOf && e.status === "posted" && !reversalWaiting && can(user.role, "accounting.manage");
   const sourceLabel = SOURCE_LABEL[e.sourceType] ?? e.sourceType;
 
   return (
@@ -43,6 +46,7 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
         )}
       </div>
 
+      <ApprovalNotices approvals={approvals} />
       {e.reversedBy && (
         <Notice tone="info" title="This entry has been reversed">
           It is cancelled by{" "}

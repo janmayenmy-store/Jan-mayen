@@ -19,6 +19,24 @@ const GROUPS: { key: SettingsKey; title: string; description: string; fields: Fi
     ],
   },
   {
+    key: "approvals",
+    title: "Approvals",
+    description:
+      "Postings at or above a threshold wait for a second person before they reach the ledger. The person who raised or prepared a document can never approve it. Finance Managers approve up to their limit; Directors and the Super Administrator have no limit. A threshold of 0 holds every posting of that type. With only one person able to approve, switch a type off rather than leave postings waiting.",
+    fields: [
+      { name: "journalsRequireApproval", label: "Manual journals need approval", type: "checkbox" },
+      { name: "journalThreshold", label: "Journals from (RM, total debits)", type: "money", min: 0 },
+      { name: "expensesRequireApproval", label: "Expenses need approval", type: "checkbox" },
+      { name: "expenseThreshold", label: "Expenses from (RM, incl. tax)", type: "money", min: 0 },
+      { name: "supplierInvoicesRequireApproval", label: "Supplier invoices need approval to post", type: "checkbox" },
+      { name: "supplierInvoiceThreshold", label: "Supplier invoices from (RM)", type: "money", min: 0 },
+      { name: "paymentsRequireApproval", label: "Supplier payments need approval", type: "checkbox" },
+      { name: "paymentThreshold", label: "Supplier payments from (RM)", type: "money", min: 0 },
+      { name: "voidsRequireApproval", label: "Voids and reversals follow the same rules", type: "checkbox" },
+      { name: "financeManagerLimit", label: "Finance Manager approval limit (RM)", type: "money", min: 0 },
+    ],
+  },
+  {
     key: "inventory",
     title: "Inventory",
     description:
@@ -91,7 +109,7 @@ export default async function RulesPage() {
         const editable = manage || (g.key === "accounting" && can(user.role, "accounting.lock"));
         const fields = manage ? g.fields : g.key === "accounting" && editable ? g.fields.filter((f) => f.name === "lockDate") : [];
         return (
-          <Card key={g.key}>
+          <Card key={g.key} id={g.key}>
             <CardHeader title={g.title} description={g.description} />
             <CardBody>
               {fields.length ? (

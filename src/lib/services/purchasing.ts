@@ -613,6 +613,11 @@ export async function voidSupplierInvoiceTx(tx: Tx, id: string, userId: string, 
       if (je) await reverseEntry(tx, je.id, localDate(), userId, reason || "Supplier invoice voided");
     }
     await tx.update(schema.supplierInvoices).set({ status: "void", note: [inv.note, `Void: ${reason}`].filter(Boolean).join(" · "), updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
+    // A draft waiting for approval to post has nothing left to approve.
+    await tx
+      .update(schema.approvalRequests)
+      .set({ status: "cancelled", decidedBy: userId, decidedAt: new Date(), decisionNote: `Invoice voided: ${reason}` })
+      .where(and(eq(schema.approvalRequests.documentType, "supplier_invoice"), eq(schema.approvalRequests.documentId, id), eq(schema.approvalRequests.status, "pending")));
     await audit({ userId, action: "purchasing.invoice.void", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo}: ${reason}` }, tx);
   }
 }
@@ -630,11 +635,15 @@ export type SupplierPaymentInput = {
 };
 
 export async function createSupplierPayment(userId: string, input: SupplierPaymentInput) {
+  return db().transaction((tx) => createSupplierPaymentTx(tx, userId, input));
+}
+
+export async function createSupplierPaymentTx(tx: Tx, userId: string, input: SupplierPaymentInput) {
   const amountSen = toSen(input.amount);
   if (amountSen <= 0) throw new PurchasingError("Enter the amount paid");
   const allocSen = input.allocations.reduce((a, x) => a + toSen(x.amount), 0);
   if (allocSen > amountSen) throw new PurchasingError("Allocations exceed the payment amount");
-  return db().transaction(async (tx) => {
+  {
     const [bank] = await tx
       .select({ id: schema.bankAccounts.id, code: schema.accounts.code, name: schema.bankAccounts.name })
       .from(schema.bankAccounts)
@@ -662,7 +671,7 @@ export async function createSupplierPayment(userId: string, input: SupplierPayme
     await applyAllocations(tx, pay, plans, input.paymentDate, userId);
     await audit({ userId, action: "purchasing.payment.create", entityType: "supplier_payment", entityId: pay.id, summary: `${paymentNo} RM ${fromSen(amountSen)} from ${bank.name}` }, tx);
     return pay;
-  });
+  }
 }
 
 export type Allocation = {
@@ -771,8 +780,12 @@ export async function allocateSupplierPayment(userId: string, paymentId: string,
  * to a bank statement line has left the bank, so it is refused: record the supplier's refund instead.
  */
 export async function voidSupplierPayment(userId: string, paymentId: string, reason: string) {
+  return db().transaction((tx) => voidSupplierPaymentTx(tx, userId, paymentId, reason));
+}
+
+export async function voidSupplierPaymentTx(tx: Tx, userId: string, paymentId: string, reason: string) {
   if (!reason?.trim()) throw new PurchasingError("Give a reason for voiding the payment");
-  return db().transaction(async (tx) => {
+  {
     const [pay] = await tx.select().from(schema.supplierPayments).where(eq(schema.supplierPayments.id, paymentId)).for("update").limit(1);
     if (!pay) throw new PurchasingError("Supplier payment not found");
     if (pay.status === "void") throw new PurchasingError(`${pay.paymentNo} is already void`);
@@ -801,7 +814,7 @@ export async function voidSupplierPayment(userId: string, paymentId: string, rea
     await tx.update(schema.supplierPayments).set({ status: "void", voidedAt: new Date(), voidedBy: userId, voidReason: reason.trim() }).where(eq(schema.supplierPayments.id, pay.id));
     await audit({ userId, action: "purchasing.payment.void", entityType: "supplier_payment", entityId: pay.id, summary: `${pay.paymentNo} RM ${pay.amountMyr}: ${reason.trim()}` }, tx);
     return { paymentNo: pay.paymentNo, invoicesReopened: allocations.length };
-  });
+  }
 }
 
 /* ───────────────────────────── Supplier performance ───────────────────────────── */

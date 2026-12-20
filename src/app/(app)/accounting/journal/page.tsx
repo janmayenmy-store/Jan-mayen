@@ -9,6 +9,8 @@ import { formatDate, formatPeriod, parsePeriod } from "@/lib/dates";
 import { formatMYR } from "@/lib/money";
 import { pageNumber, readParams, type SearchParams } from "@/lib/page";
 import { accountOptions, journalSources, listJournal, SOURCE_LABEL, sourceHref } from "@/lib/services/accounting-queries";
+import { listApprovals } from "@/lib/services/approvals";
+import { PendingApprovals } from "@/components/accounting/approval-notice";
 
 export const metadata = { title: "Journal" };
 
@@ -17,11 +19,13 @@ export default async function JournalPage({ searchParams }: { searchParams: Sear
   const params = await readParams(searchParams);
   const period = parsePeriod(params, "mtd");
   const page = pageNumber(params);
-  const [data, sources, accounts] = await Promise.all([
+  const [data, sources, accounts, pendingAll] = await Promise.all([
     listJournal({ from: period.start, to: period.end, source: params.source, account: params.account, q: params.q, page }),
     journalSources(),
     accountOptions(),
+    listApprovals({ status: "pending" }),
   ]);
+  const pending = pendingAll.filter((a) => a.documentType === "manual_journal" || a.documentType === "journal_reversal");
   const account = params.account ? accounts.find((a) => a.value === params.account) : null;
   const qs = new URLSearchParams(Object.entries({ period: params.period, from: params.from, to: params.to, source: params.source, account: params.account, q: params.q }).filter(([, v]) => v) as [string, string][]).toString();
   const debitNature = account && (account.type === "asset" || account.type === "expense");
@@ -45,6 +49,8 @@ export default async function JournalPage({ searchParams }: { searchParams: Sear
           )}
         </div>
       </div>
+
+      <PendingApprovals approvals={pending} title="Journals waiting for approval" />
 
       {account && (
         <Notice title={`Entries touching ${account.label}`}>

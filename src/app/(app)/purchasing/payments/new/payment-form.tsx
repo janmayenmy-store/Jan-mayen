@@ -65,7 +65,7 @@ export function PaymentForm({
     setErrors({});
     setError(null);
     try {
-      await api("/api/purchasing/payments", {
+      const res = await api<{ pending?: boolean; redirect?: string }>("/api/purchasing/payments", {
         body: {
           supplierId,
           paymentDate,
@@ -76,7 +76,7 @@ export function PaymentForm({
           allocations: allocationPayload(mine, alloc, settle),
         },
       });
-      router.push(`/purchasing/payments?supplier=${supplierId}`);
+      router.push(res?.pending && res.redirect ? res.redirect : `/purchasing/payments?supplier=${supplierId}`);
       router.refresh();
     } catch (err) {
       setErrors(fieldErrors(err));
