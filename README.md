@@ -53,7 +53,9 @@ ADMIN_EMAIL=you@example.com ADMIN_NAME="Your Name" ADMIN_PASSWORD='a-strong-pass
 ```
 
 On Windows PowerShell, set the three variables first: `$env:ADMIN_EMAIL="you@example.com"` (and so on), then run
-`npm run db:create-admin`. You are asked to change the password at first sign-in.
+`npm run db:create-admin`. You are asked to change the password at first sign-in, then to set up two-factor sign-in
+with an authenticator app. If you lose both the phone and the recovery codes, run
+`USER_EMAIL=you@example.com npm run db:reset-two-factor` with database access.
 
 ### 5. Start
 

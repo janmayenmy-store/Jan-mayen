@@ -7,6 +7,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { destroyAllSessionsFor } from "@/lib/auth/session";
 import { ROLES } from "@/lib/auth/rbac";
 import { randomToken } from "@/lib/crypto";
+import { adminResetTwoFactor } from "@/lib/services/two-factor";
 
 const roleIds = ROLES.map((r) => r.id) as [string, ...string[]];
 
@@ -18,14 +19,18 @@ async function activeSuperAdmins(excluding: string) {
   return r.n;
 }
 
-/** Change name, role or active state; or reset the password ({ resetPassword: true }). */
+/** Change name, role or active state; reset the password ({ resetPassword: true }) or two-factor sign-in ({ resetTwoFactor: true }). */
 export const PATCH = route(
   {
     permission: "users.manage",
-    body: z.object({ name: z.string().trim().min(1).max(120).optional(), role: z.enum(roleIds).optional(), isActive: z.boolean().optional(), resetPassword: z.boolean().optional() }),
+    body: z.object({ name: z.string().trim().min(1).max(120).optional(), role: z.enum(roleIds).optional(), isActive: z.boolean().optional(), resetPassword: z.boolean().optional(), resetTwoFactor: z.boolean().optional() }),
   },
   async ({ params, body, user, client }) => {
     const id = zUuid.parse(params.id);
+    if (body.resetTwoFactor) {
+      await adminResetTwoFactor(id, user.id, client);
+      return { ok: true, message: "Two-factor sign-in reset. The user has been signed out and sets it up again at their next sign-in." };
+    }
     const [before] = await db().select().from(schema.users).where(eq(schema.users.id, id));
     if (!before) throw notFound("User");
     const demoting = (body.role && body.role !== "super_admin") || body.isActive === false;

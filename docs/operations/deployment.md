@@ -52,8 +52,22 @@ docker compose --env-file .env.production run --rm \
 Leave out `--profile https` if the server already has a reverse proxy (nginx, Traefik, a load balancer). Point
 that proxy at `http://127.0.0.1:3000` and make sure it passes `Host` and `X-Forwarded-For`.
 
-Open `APP_URL`, sign in, change the password when asked, then connect Shopify, Buffer, the AI assistant and email
-under **Settings → Integrations**. Those credentials are stored encrypted in the database, never in files.
+Open `APP_URL`, sign in, change the password when asked, then set up two-factor sign-in with an authenticator app
+(required by default for the Super Administrator, Directors, Finance Managers and Accountants; change the list under
+**Settings → Business rules → Sign-in security**). Save the ten recovery codes somewhere safe. Then connect Shopify,
+Buffer, the AI assistant and email under **Settings → Integrations**. Those credentials are stored encrypted in the
+database, never in files.
+
+### If someone loses their phone and their recovery codes
+
+The Super Administrator resets it under **Settings → Users & roles → Reset two-factor** (check who is asking first,
+in person or by calling a number you already know). If the Super Administrator is the one locked out and there is no
+second one, reset it on the server; the user is signed out and sets it up again at the next sign-in, and the reset
+is written to the audit log:
+
+```bash
+docker compose --env-file .env.production run --rm -e USER_EMAIL=you@example.com migrate node dist/scripts/reset-two-factor.mjs
+```
 
 ## Checking that it is healthy
 

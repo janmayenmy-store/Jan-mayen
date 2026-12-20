@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/login", "/api/auth/login", "/api/health", "/api/webhooks/"];
+const PUBLIC_PATHS = ["/login", "/api/auth/login", "/api/auth/two-factor", "/api/health", "/api/webhooks/"];
 
 /**
  * Runs before every request:

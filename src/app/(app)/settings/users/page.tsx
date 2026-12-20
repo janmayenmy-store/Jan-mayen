@@ -3,6 +3,7 @@ import { Card, CardBody, CardHeader, Table } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, permissionsFor, ROLES } from "@/lib/auth/rbac";
 import { db, schema } from "@/lib/db";
+import { getSettings } from "@/lib/settings";
 import { UsersAdmin } from "./users-admin";
 
 export const metadata = { title: "Users & roles" };
@@ -11,15 +12,24 @@ export const metadata = { title: "Users & roles" };
 export default async function UsersPage() {
   const me = await requireUser("users.manage");
   const users = await db()
-    .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, role: schema.users.role, isActive: schema.users.isActive, lastLoginAt: schema.users.lastLoginAt })
+    .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, role: schema.users.role, isActive: schema.users.isActive, lastLoginAt: schema.users.lastLoginAt, totpEnabledAt: schema.users.totpEnabledAt })
     .from(schema.users)
     .orderBy(asc(schema.users.name));
+  const security = await getSettings("security");
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader title="Users" description="New users get a one-time temporary password and must change it at first sign-in. Changing a role signs the user out everywhere." />
+        <CardHeader
+          title="Users"
+          description="New users get a one-time temporary password and must change it at first sign-in. Changing a role signs the user out everywhere. Roles listed under Business rules → Sign-in security must set up two-factor sign-in before they can use the ERP."
+        />
         <CardBody>
-          <UsersAdmin users={users.map((u) => ({ ...u, lastLoginAt: u.lastLoginAt?.toISOString() ?? null }))} roles={ROLES} currentUserId={me.id} />
+          <UsersAdmin
+            users={users.map(({ totpEnabledAt, ...u }) => ({ ...u, lastLoginAt: u.lastLoginAt?.toISOString() ?? null, twoFactor: !!totpEnabledAt }))}
+            roles={ROLES}
+            currentUserId={me.id}
+            requiredRoles={security.twoFactorRequiredRoles}
+          />
         </CardBody>
       </Card>
       <Card>

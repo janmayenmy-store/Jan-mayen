@@ -22,6 +22,16 @@ export default async function PasswordPage({ searchParams }: { searchParams: Pro
           {required || user.mustChangePassword ? "Please set your own password before continuing." : `Signed in as ${user.email}.`} Use at least 12 characters with letters and a number or symbol.
         </p>
         <PasswordForm />
+        {!user.mustChangePassword && (
+          <div className="mt-8 flex justify-between text-[12.5px] font-semibold">
+            <Link href="/account/two-factor" className="text-mist hover:text-ink">
+              Two-factor sign-in {user.twoFactorEnabled ? "(on)" : "(off)"}
+            </Link>
+            <Link href="/" className="text-mist hover:text-ink">
+              Back to the ERP →
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   );

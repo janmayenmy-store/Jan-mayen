@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
-import { clientInfo, createSession } from "@/lib/auth/session";
+import { clientInfo, createSession, setChallengeCookie } from "@/lib/auth/session";
 import { errorResponse } from "@/lib/api";
 import { attemptLogin } from "@/lib/services/auth-service";
+import { createLoginChallenge } from "@/lib/services/two-factor";
 
 const Body = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) });
 
@@ -22,6 +23,13 @@ export async function POST(req: NextRequest) {
     if (!result.ok) {
       await audit({ action: "auth.login_failed", summary: `${body.email.toLowerCase()}: ${result.reason}`, ip, userAgent });
       return NextResponse.json({ error: MESSAGES[result.reason] }, { status: result.reason === "invalid" ? 401 : 429 });
+    }
+    if (result.twoFactor) {
+      // The password was right, but no session yet: the browser gets a short-lived code-step cookie instead.
+      const { token, expiresAt } = await createLoginChallenge(result.userId, ip);
+      await setChallengeCookie(token, expiresAt);
+      await audit({ userId: result.userId, action: "auth.password_ok_code_required", ip, userAgent });
+      return NextResponse.json({ ok: true, twoFactor: true });
     }
     await createSession(result.userId);
     await audit({ userId: result.userId, action: "auth.login", ip, userAgent });

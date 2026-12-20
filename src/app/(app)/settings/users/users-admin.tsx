@@ -5,9 +5,19 @@ import { useState } from "react";
 import { Badge, Button, Field, Input, Select, Table } from "@/components/ui";
 import { api } from "@/lib/client-api";
 
-type U = { id: string; email: string; name: string; role: string; isActive: boolean; lastLoginAt: string | null };
+type U = { id: string; email: string; name: string; role: string; isActive: boolean; lastLoginAt: string | null; twoFactor: boolean };
 
-export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles: { id: string; label: string; description: string }[]; currentUserId: string }) {
+export function UsersAdmin({
+  users,
+  roles,
+  currentUserId,
+  requiredRoles,
+}: {
+  users: U[];
+  roles: { id: string; label: string; description: string }[];
+  currentUserId: string;
+  requiredRoles: string[];
+}) {
   const router = useRouter();
   const [form, setForm] = useState({ email: "", name: "", role: roles.find((r) => r.id === "operations")?.id ?? roles[0].id });
   const [message, setMessage] = useState<{ ok: boolean; text: string; secret?: string } | null>(null);
@@ -76,6 +86,7 @@ export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles:
               <th>Email</th>
               <th>Role</th>
               <th>Status</th>
+              <th>Two-factor</th>
               <th>Last sign-in</th>
               <th />
             </tr>
@@ -86,7 +97,7 @@ export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles:
                 <td>{u.name}</td>
                 <td>{u.email}</td>
                 <td>
-                  <Select aria-label={`Role for ${u.name}`} value={u.role} disabled={busy || u.id === currentUserId} onChange={(e) => call(`/api/users/${u.id}`, "PATCH", { role: e.target.value })} className="h-8 py-0">
+                  <Select aria-label={`Role for ${u.name}`} value={u.role} disabled={busy || u.id === currentUserId} onChange={(e) => call(`/api/users/${u.id}`, "PATCH", { role: e.target.value })} className="h-8 min-w-[190px] py-0">
                     {roles.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.label}
@@ -95,6 +106,15 @@ export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles:
                   </Select>
                 </td>
                 <td>{u.isActive ? <Badge tone="positive">Active</Badge> : <Badge>Deactivated</Badge>}</td>
+                <td>
+                  {u.twoFactor ? (
+                    <Badge tone="positive">On</Badge>
+                  ) : requiredRoles.includes(u.role) ? (
+                    <Badge tone="caution">Set up at next sign-in</Badge>
+                  ) : (
+                    <Badge>Off</Badge>
+                  )}
+                </td>
                 <td className="whitespace-nowrap">{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString("en-MY") : "Never"}</td>
                 <td className="whitespace-nowrap">
                   {u.id !== currentUserId && (
@@ -102,6 +122,19 @@ export function UsersAdmin({ users, roles, currentUserId }: { users: U[]; roles:
                       <Button size="sm" variant="ghost" disabled={busy} onClick={() => confirm(`Reset the password for ${u.name}? They will be signed out.`) && call(`/api/users/${u.id}`, "PATCH", { resetPassword: true })}>
                         Reset password
                       </Button>
+                      {u.twoFactor && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() =>
+                            confirm(`Reset two-factor sign-in for ${u.name}? Only do this after checking who is asking, for example in person or by a call to a number you already know. They will be signed out and set it up again.`) &&
+                            call(`/api/users/${u.id}`, "PATCH", { resetTwoFactor: true })
+                          }
+                        >
+                          Reset two-factor
+                        </Button>
+                      )}
                       <Button size="sm" variant="ghost" disabled={busy} onClick={() => call(`/api/users/${u.id}`, "PATCH", { isActive: !u.isActive })}>
                         {u.isActive ? "Deactivate" : "Reactivate"}
                       </Button>

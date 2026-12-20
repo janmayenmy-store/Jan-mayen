@@ -15,14 +15,19 @@ vi.mock("@/lib/auth/session", () => ({
   createSession: async () => undefined,
   destroySession: async () => undefined,
   destroyAllSessionsFor: async () => undefined,
+  destroyOtherSessions: async () => undefined,
+  setChallengeCookie: async () => undefined,
+  readChallengeCookie: async () => undefined,
+  clearChallengeCookie: async () => undefined,
   SESSION_COOKIE: "jm_session",
+  CHALLENGE_COOKIE: "jm_2fa",
 }));
 
 const MUTATING = ["POST", "PUT", "PATCH", "DELETE"] as const;
-/** Handlers outside route(): sign-in, sign-out, the caller's own password, health and the signed Shopify webhook. */
-const OUTSIDE_ROUTE_HELPER = ["auth/login", "auth/logout", "account/password", "health", "webhooks/shopify"];
+/** Handlers outside route(): sign-in (both steps), sign-out, the caller's own password, health and the signed Shopify webhook. */
+const OUTSIDE_ROUTE_HELPER = ["auth/login", "auth/two-factor", "auth/logout", "account/password", "health", "webhooks/shopify"];
 /** POSTs that change no business record. Adding to this list should be a deliberate decision. */
-const AUDITOR_SAFE = ["POST assistant", "DELETE assistant/conversations/[id]", "POST notifications", "POST reports/generate"];
+const AUDITOR_SAFE = ["POST account/two-factor", "POST assistant", "DELETE assistant/conversations/[id]", "POST notifications", "POST reports/generate"];
 
 const ID = "00000000-0000-4000-8000-000000000001";
 const params = { id: ID, itemId: ID, key: "accounting", provider: "shopify" };

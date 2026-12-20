@@ -66,6 +66,9 @@ export function route<BS extends z.ZodType | undefined = undefined, QS extends z
       if (user.mustChangePassword && !req.nextUrl.pathname.startsWith("/api/account")) {
         throw new HttpError(403, "Change your password before continuing");
       }
+      if (user.mustEnrolTwoFactor && !req.nextUrl.pathname.startsWith("/api/account")) {
+        throw new HttpError(403, "Set up two-factor sign-in before continuing");
+      }
       let body: unknown = undefined;
       if (opts.body) {
         const raw = await req.json().catch(() => {

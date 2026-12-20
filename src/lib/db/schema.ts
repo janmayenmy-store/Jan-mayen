@@ -9,6 +9,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
   boolean,
   check,
@@ -57,10 +58,55 @@ export const users = pgTable(
     lockedUntil: ts("locked_until"),
     lastLoginAt: ts("last_login_at"),
     passwordChangedAt: ts("password_changed_at"),
+    /** Authenticator (TOTP) secret, encrypted with APP_ENCRYPTION_KEY. Set only once the user has confirmed a code. */
+    totpSecret: text("totp_secret"),
+    totpEnabledAt: ts("totp_enabled_at"),
+    /** The last 30-second step a code was accepted for; a code is never accepted twice. */
+    totpLastStep: bigint("totp_last_step", { mode: "number" }),
+    /** A secret being set up but not yet confirmed with a code (encrypted). */
+    totpPendingSecret: text("totp_pending_secret"),
+    totpPendingAt: ts("totp_pending_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("users_email_uq").on(sql`lower(${t.email})`)],
+  (t) => [
+    uniqueIndex("users_email_uq").on(sql`lower(${t.email})`),
+    check("users_totp_enabled_check", sql`(${t.totpEnabledAt} IS NULL) = (${t.totpSecret} IS NULL)`),
+  ],
+);
+
+/** One-time recovery codes for two-factor sign-in. Only a SHA-256 hash is stored; the codes are shown once. */
+export const userRecoveryCodes = pgTable(
+  "user_recovery_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: ts("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("user_recovery_codes_uq").on(t.userId, t.codeHash)],
+);
+
+/**
+ * The step between a correct password and the authenticator code. The browser holds the raw token in a short-lived
+ * httpOnly cookie; only its SHA-256 is stored. A challenge allows a few codes and then must be started again.
+ */
+export const loginChallenges = pgTable(
+  "login_challenges",
+  {
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    attempts: integer("attempts").notNull().default(0),
+    ip: text("ip"),
+    createdAt: createdAt(),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("login_challenges_user_idx").on(t.userId)],
 );
 
 export const sessions = pgTable(

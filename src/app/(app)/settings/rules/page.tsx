@@ -1,7 +1,7 @@
 import { EntityForm, type FieldDef } from "@/components/forms/entity-form";
 import { Card, CardBody, CardHeader, DefinitionList, Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
-import { can } from "@/lib/auth/rbac";
+import { can, ROLES } from "@/lib/auth/rbac";
 import { getSettings, type SettingsKey } from "@/lib/settings";
 
 export const metadata = { title: "Business rules" };
@@ -35,6 +35,13 @@ const GROUPS: { key: SettingsKey; title: string; description: string; fields: Fi
       { name: "voidsRequireApproval", label: "Voids and reversals follow the same rules", type: "checkbox" },
       { name: "financeManagerLimit", label: "Finance Manager approval limit (RM)", type: "money", min: 0 },
     ],
+  },
+  {
+    key: "security",
+    title: "Sign-in security",
+    description:
+      "People in these roles must set up two-factor sign-in (a code from an authenticator app after the password) before they can use the ERP. Anyone else can turn it on for themselves from their account page. If someone loses their phone and recovery codes, the Super Administrator can reset it from Users & roles.",
+    fields: [{ name: "twoFactorRequiredRoles", label: "Two-factor sign-in required for", type: "multiselect", span: 2, options: ROLES.map((r) => ({ value: r.id, label: r.label })) }],
   },
   {
     key: "inventory",

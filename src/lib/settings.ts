@@ -44,6 +44,15 @@ export const SETTINGS_SCHEMAS = {
     voidsRequireApproval: z.boolean().default(true),
     financeManagerLimit: z.number().min(0).default(20000),
   }),
+  /**
+   * Sign-in security. Roles listed here must turn on two-factor sign-in (an authenticator app code after the
+   * password) before they can use the ERP; everyone else may turn it on for themselves.
+   */
+  security: z.object({
+    twoFactorRequiredRoles: z
+      .array(z.enum(["super_admin", "director", "finance_manager", "accountant", "auditor", "inventory_manager", "marketing_manager", "operations"]))
+      .default(["super_admin", "director", "finance_manager", "accountant"]),
+  }),
   inventory: z.object({
     /** off: Shopify locations are read-only mirrors. push: ERP stock changes at Shopify locations are pushed to Shopify as deltas. */
     shopifyStockMode: z.enum(["mirror", "push"]).default("mirror"),
