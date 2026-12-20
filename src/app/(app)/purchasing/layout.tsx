@@ -12,6 +12,7 @@ const TABS: { href: string; label: string; permission: Permission; exact?: boole
   { href: "/purchasing/invoices", label: "Supplier invoices", permission: "purchasing.view" },
   { href: "/purchasing/credit-notes", label: "Credit notes", permission: "purchasing.view" },
   { href: "/purchasing/payments", label: "Payments", permission: "accounting.view" },
+  { href: "/purchasing/report", label: "Purchase report", permission: "purchasing.view" },
 ];
 
 export default async function PurchasingLayout({ children }: { children: React.ReactNode }) {

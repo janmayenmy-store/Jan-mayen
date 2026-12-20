@@ -17,7 +17,8 @@ import pg from "pg";
 const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** Tables the application may only read and insert into. */
-const APPEND_ONLY_TABLES = ["journal_entries", "journal_lines", "audit_logs"];
+/** The application login may add rows but not change or remove them. variant_cost_history backs as-at stock valuation. */
+const APPEND_ONLY_TABLES = ["journal_entries", "journal_lines", "audit_logs", "variant_cost_history"];
 
 export function migrationUrl(): string {
   const url = process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL;

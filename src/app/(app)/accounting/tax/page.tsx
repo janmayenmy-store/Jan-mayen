@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { KpiCard } from "@/components/charts/kpi";
+import { ExportLinks } from "@/components/export-links";
 import { EntityForm } from "@/components/forms/entity-form";
 import { PeriodFilter } from "@/components/forms/filters";
 import { Badge, Card, CardBody, CardHeader, DefinitionList, EmptyState, Notice, Table, type Tone } from "@/components/ui";
@@ -36,6 +37,7 @@ export default async function TaxPage({ searchParams }: { searchParams: SearchPa
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PeriodFilter basePath="/accounting/tax" params={params} preset={period.preset} start={period.start} end={period.end} />
+        <ExportLinks href={`/api/accounting/sst/export?${new URLSearchParams({ period: "custom", from: period.start, to: period.end })}`} label="Export SST" />
       </div>
 
       <Notice tone={sst.sstRegistered ? "info" : "neutral"} title={sst.sstRegistered ? `SST-registered${sst.sstNo ? ` · ${sst.sstNo}` : ""}` : "Not SST-registered"}>

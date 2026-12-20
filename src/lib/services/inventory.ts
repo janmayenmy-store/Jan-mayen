@@ -139,6 +139,19 @@ export async function currentUnitCost(tx: DbOrTx, variantId: string): Promise<{ 
 }
 
 /**
+ * Sets a variant's weighted-average cost. The change is recorded in variant_cost_history as taking effect at
+ * `effectiveAt`, the document's business date, not the moment it is posted, so a receipt posted late values
+ * the stock from the date its units arrived (stock valuation reads quantities by movement date too).
+ * The setting is local to the transaction and cleared straight after, so later cost changes in the same
+ * transaction (a Shopify unit-cost update, say) take their own time.
+ */
+export async function setVariantAvgCost(tx: Tx, variantId: string, avgCost: number, effectiveAt: Date) {
+  await tx.execute(sql`SELECT set_config('jm.cost_effective_at', ${effectiveAt.toISOString()}, true)`);
+  await tx.update(schema.variants).set({ avgCost: avgCost.toFixed(4), updatedAt: new Date() }).where(eq(schema.variants.id, variantId));
+  await tx.execute(sql`SELECT set_config('jm.cost_effective_at', '', true)`);
+}
+
+/**
  * Receipt of stock at a known landed cost: updates the weighted-average cost and adds a FIFO layer.
  * Call BEFORE recordMovement for the receipt so `onHandBefore` excludes the new units.
  */
@@ -151,10 +164,7 @@ export async function receiveCost(
   const { cost: oldCost } = await currentUnitCost(tx, input.variantId);
   const base = oldCost ?? input.unitCost;
   const newAvg = (onHandBefore * base + input.quantity * input.unitCost) / (onHandBefore + input.quantity);
-  await tx
-    .update(schema.variants)
-    .set({ avgCost: newAvg.toFixed(4), updatedAt: new Date() })
-    .where(eq(schema.variants.id, input.variantId));
+  await setVariantAvgCost(tx, input.variantId, newAvg, input.receivedAt);
   await tx.insert(schema.costLayers).values({
     variantId: input.variantId,
     receivedAt: input.receivedAt,

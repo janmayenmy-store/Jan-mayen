@@ -120,6 +120,13 @@
       "when": 1797771981349,
       "tag": "0016_partners_year_end",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797773094429,
+      "tag": "0017_variant_cost_history",
+      "breakpoints": true
     }
   ]
 }

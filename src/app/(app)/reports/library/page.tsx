@@ -1,7 +1,9 @@
+import { eq } from "drizzle-orm";
 import { PeriodFilter } from "@/components/forms/filters";
 import { Card, CardBody, CardHeader, Table } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { can, type Permission } from "@/lib/auth/rbac";
+import { db, schema } from "@/lib/db";
 import { formatPeriod, parsePeriod } from "@/lib/dates";
 import { readParams, type SearchParams } from "@/lib/page";
 import { dimensionsFor } from "@/lib/services/analytics/views";
@@ -16,6 +18,9 @@ export default async function ReportLibraryPage({ searchParams }: { searchParams
   const period = parsePeriod(params, "mtd");
   const range = `from=${period.start}&to=${period.end}`;
   const custom = `period=custom&${range}`;
+  const banks = can(user.role, "accounting.view")
+    ? await db().select({ id: schema.bankAccounts.id, name: schema.bankAccounts.name }).from(schema.bankAccounts).where(eq(schema.bankAccounts.isActive, true)).orderBy(schema.bankAccounts.name)
+    : [];
 
   const groups: { title: string; items: Item[] }[] = [
     {
@@ -30,6 +35,13 @@ export default async function ReportLibraryPage({ searchParams }: { searchParams
       items: [
         { name: "Stock list", detail: "Current stock by variant, size, colour and warehouse (value where your role allows)", permission: "inventory.view", href: "/api/inventory/export", dated: false },
         { name: "Stock movements", detail: "Every stock change in the period with its source document", permission: "inventory.view", href: `/api/inventory/movements/export?${range}`, dated: true },
+        { name: "Stock valuation", detail: `Units and value at the end of ${period.end}, from the movement history and the cost in force then, against the ledger`, permission: "inventory.valuation", href: `/api/inventory/valuation/export?asOf=${period.end}`, formats: ["xlsx", "pdf", "csv"], dated: true },
+      ],
+    },
+    {
+      title: "Purchasing",
+      items: [
+        { name: "Purchase report", detail: "Supplier invoices and credit notes by supplier, and goods received by product", permission: "purchasing.view", href: `/api/purchasing/report/export?${custom}`, formats: ["xlsx", "pdf", "csv"], dated: true },
       ],
     },
     {
@@ -55,6 +67,9 @@ export default async function ReportLibraryPage({ searchParams }: { searchParams
         { name: "Journal", detail: "Every ledger line in the period", permission: "accounting.view", href: `/api/accounting/journal/export?${custom}`, dated: true },
         { name: "Expenses", detail: "Recorded expenses in the period", permission: "accounting.view", href: `/api/accounting/expenses/export?${custom}`, dated: true },
         { name: "Receivables", detail: "Unpaid customer balances by age, today", permission: "accounting.view", href: "/api/accounting/receivables/export", dated: false },
+        { name: "Payables ageing", detail: `Supplier invoices owed at ${period.end} by days past due, with each supplier agreed to the ledger`, permission: "accounting.view", href: `/api/accounting/payables/export?asOf=${period.end}`, formats: ["xlsx", "pdf", "csv"], dated: true },
+        ...banks.map((b) => ({ name: `Bank reconciliation: ${b.name}`, detail: `Statement balance agreed to the ledger at ${period.end}`, permission: "accounting.view" as Permission, href: `/api/accounting/bank-accounts/${b.id}/reconciliation?asOf=${period.end}`, formats: ["pdf", "xlsx", "csv"] as ("pdf" | "xlsx" | "csv")[], dated: true })),
+        { name: "SST summary", detail: "Tax charged on Shopify orders by tax line, less tax refunded", permission: "accounting.view", href: `/api/accounting/sst/export?${custom}`, formats: ["xlsx", "pdf", "csv"], dated: true },
       ],
     },
   ];

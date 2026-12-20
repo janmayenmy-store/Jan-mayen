@@ -344,10 +344,12 @@ describe.skipIf(!process.env.TEST_APP_DATABASE_URL)("C3: the application's datab
     }
   };
 
-  it("cannot update or delete entries, lines or the audit log", async () => {
+  it("cannot update or delete entries, lines, the audit log or the cost history", async () => {
     expect(await refuse("UPDATE journal_entries SET description = description")).toMatch(/permission denied/);
     expect(await refuse("DELETE FROM journal_lines")).toMatch(/permission denied/);
     expect(await refuse("DELETE FROM audit_logs")).toMatch(/permission denied/);
+    expect(await refuse("UPDATE variant_cost_history SET avg_cost = 0")).toMatch(/permission denied/);
+    expect(await refuse("DELETE FROM variant_cost_history")).toMatch(/permission denied/);
   });
 
   it("cannot switch off triggers, truncate or change the schema", async () => {

@@ -14,6 +14,7 @@ const TABS = [
   { href: "/accounting/assets", label: "Fixed assets" },
   { href: "/accounting/exchange-rates", label: "Exchange rates" },
   { href: "/accounting/receivables", label: "Receivables" },
+  { href: "/accounting/payables", label: "Payables" },
   { href: "/accounting/reconciliation", label: "Reconciliation" },
   { href: "/accounting/year-end", label: "Year-end" },
   { href: "/accounting/tax", label: "SST & e-Invoice" },

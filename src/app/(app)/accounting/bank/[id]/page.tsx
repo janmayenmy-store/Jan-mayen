@@ -6,7 +6,7 @@ import { BookLineForm } from "@/components/accounting/book-line-form";
 import { KpiCard } from "@/components/charts/kpi";
 import { ActionButton } from "@/components/forms/action-button";
 import { EntityForm } from "@/components/forms/entity-form";
-import { Badge, Card, CardBody, CardHeader, EmptyState, Notice, Table, Tabs } from "@/components/ui";
+import { Badge, Card, CardBody, CardHeader, EmptyState, LinkButton, Notice, Table, Tabs } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
 import { cn } from "@/lib/cn";
@@ -64,11 +64,14 @@ export default async function BankReconciliationPage({ params, searchParams }: {
           {bank.name}
           {!bank.isActive && <Badge tone="neutral">Inactive</Badge>}
         </h2>
-        <p className="text-[13px] text-graphite">
-          Ledger account {summary.account.code}
-          {bank.bankName ? ` · ${bank.bankName}` : ""}
-          {bank.accountNoMasked ? ` · ${bank.accountNoMasked}` : ""}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[13px] text-graphite">
+            Ledger account {summary.account.code}
+            {bank.bankName ? ` · ${bank.bankName}` : ""}
+            {bank.accountNoMasked ? ` · ${bank.accountNoMasked}` : ""}
+          </p>
+          <LinkButton href={`/accounting/bank/${id}/statement`}>Reconciliation statement</LinkButton>
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

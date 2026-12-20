@@ -27,7 +27,7 @@ Only the owner of a table can switch off its triggers. The running ERP therefore
 |-------|---------|-----|
 | `postgres` (superuser) | The `db` container's first-start script only | Everything. Not used by the ERP. |
 | `janmayen_owner` | `migrate`, `ops` (backups, restore drills) | Owns the database and every table. Runs migrations. May create scratch databases for drills (CREATEDB). Not a superuser. |
-| `janmayen_app` | `app`, `worker` | Read and write business data. Only **insert** into `journal_entries`, `journal_lines` and `audit_logs`. Cannot create or alter tables, truncate, add or switch off triggers, or read the migration history. |
+| `janmayen_app` | `app`, `worker` | Read and write business data. Only **insert** into `journal_entries`, `journal_lines`, `audit_logs` and `variant_cost_history`. Cannot create or alter tables, truncate, add or switch off triggers, or read the migration history. |
 
 With Docker, `scripts/db/init-roles.sh` creates both ERP logins on the database's first start, and `migrate`
 grants the app login its privileges after every migration. Nothing needs to be done by hand.

@@ -25,7 +25,7 @@ import { allocateSen, fromSen, toSen } from "@/lib/money";
 import { nextNumber } from "@/lib/sequences";
 import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
-import { addLayer, expectShopifyChange, recordMovement, totalOnHand } from "./inventory";
+import { addLayer, expectShopifyChange, recordMovement, setVariantAvgCost, totalOnHand } from "./inventory";
 import { pushPending } from "./inventory-ops";
 import { postEntry, reverseEntry } from "./ledger";
 import { PREPARING_ACTIONS, preparedBy } from "./segregation";
@@ -378,7 +378,7 @@ export async function postGoodsReceipt(id: string, userId: string, opts: { costO
       const [v] = await tx.select({ avg: schema.variants.avgCost, shop: schema.variants.shopifyUnitCost }).from(schema.variants).where(eq(schema.variants.id, l.variantId));
       const base = v.avg != null ? Number(v.avg) : v.shop != null ? Number(v.shop) : unitLanded;
       const newAvg = (onHandBefore * base + l.quantity * unitLanded) / (onHandBefore + l.quantity);
-      await tx.update(schema.variants).set({ avgCost: newAvg.toFixed(4), updatedAt: new Date() }).where(eq(schema.variants.id, l.variantId));
+      await setVariantAvgCost(tx, l.variantId, newAvg, when);
       if (!costOnly) {
         await addLayer(tx, { variantId: l.variantId, quantity: l.quantity, unitCost: unitLanded, receivedAt: when, sourceType: "grn", sourceId: grn.id });
         const mv = await recordMovement(tx, {

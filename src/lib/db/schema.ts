@@ -2236,3 +2236,24 @@ export const financialYearCloses = pgTable(
     check("financial_year_closes_reopen_check", sql`(${t.reopenedAt} IS NULL) = (${t.reopenedBy} IS NULL AND ${t.reopenReason} IS NULL)`),
   ],
 );
+
+/**
+ * Every change to a variant's unit cost (ERP weighted-average cost, or Shopify's unit cost where the ERP has
+ * none), written by a database trigger on variants so no code path can skip it. Stock is valued as at a past
+ * date with the cost in force then. Rows before the history began are backfilled with the cost held at the
+ * variant's last update, effective from that time only.
+ */
+export const variantCostHistory = pgTable(
+  "variant_cost_history",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => variants.id, { onDelete: "cascade" }),
+    effectiveAt: ts("effective_at").notNull().defaultNow(),
+    avgCost: unitCost("avg_cost"),
+    shopifyUnitCost: unitCost("shopify_unit_cost"),
+    source: text("source").$type<"change" | "backfill">().notNull().default("change"),
+  },
+  (t) => [index("variant_cost_history_idx").on(t.variantId, t.effectiveAt)],
+);
