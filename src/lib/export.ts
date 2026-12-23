@@ -174,6 +174,13 @@ export async function toXlsx(doc: XlsxDoc): Promise<Buffer> {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
+/** What a report in a pack covers: its subtitle, else its first detail (normally the period or the as-at date). */
+function packBasis(doc: XlsxDoc) {
+  if (doc.subtitle) return doc.subtitle;
+  const m = doc.meta[0];
+  return m ? `${m.label}: ${m.value}` : "";
+}
+
 /** A pack of reports in one workbook: a contents sheet, then each report's sheets numbered "01 …", "02 …". */
 export async function toXlsxPack(pack: { title: string; meta: { label: string; value: string }[]; notes?: string[] }, docs: XlsxDoc[]): Promise<Buffer> {
   const wb = newWorkbook();
@@ -181,14 +188,14 @@ export async function toXlsxPack(pack: { title: string; meta: { label: string; v
   const contents = wb.addWorksheet("Contents");
   const entries = docs.map((d, i) => {
     const n = String(i + 1).padStart(2, "0");
-    return { n, doc: d, sheets: addDocSheets(wb, d, used, `${n} `, d.title) };
+    return { n, doc: d, sheets: addDocSheets(wb, d, used, `${n} `) };
   });
   contents.addRow([pack.title]).font = { bold: true, size: 14 };
   for (const m of pack.meta) contents.addRow([m.label, m.value]);
   contents.addRow([]);
   const h = contents.addRow(["No.", "Report", "Basis", "Sheets"]);
   h.font = { bold: true };
-  for (const e of entries) contents.addRow([e.n, e.doc.title, e.doc.subtitle ?? "", e.sheets.join(", ")]);
+  for (const e of entries) contents.addRow([e.n, e.doc.title, packBasis(e.doc), e.sheets.join(", ")]);
   if (pack.notes?.length) {
     contents.addRow([]);
     for (const n of pack.notes) contents.addRow([n]).font = { italic: true, color: { argb: "FF6B6B6B" } };
@@ -280,12 +287,14 @@ function drawDoc(pdf: Pdf, doc: ReportDoc) {
     const widths = weights.map((w) => (w / totalW) * width);
     const drawHeader = () => {
       const y = pdf.y;
+      // A long label wraps; the rule goes below the tallest one.
+      const labelH = Math.max(...cols.map((c, i) => pdf.font("Helvetica-Bold").fontSize(7).heightOfString(c.label.toUpperCase(), { width: widths[i] - 4 })));
       let x = left;
       cols.forEach((c, i) => {
         pdf.fillColor(MUTED).font("Helvetica-Bold").fontSize(7).text(c.label.toUpperCase(), x, y, { width: widths[i] - 4, align: c.format && c.format !== "text" ? "right" : "left" });
         x += widths[i];
       });
-      pdf.y = y + 12;
+      pdf.y = y + Math.max(12, labelH + 3);
       pdf.moveTo(left, pdf.y).lineTo(left + width, pdf.y).lineWidth(0.5).strokeColor(RULE).stroke();
       pdf.y += 3;
     };

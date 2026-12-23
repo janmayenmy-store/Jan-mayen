@@ -124,6 +124,20 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
               ...(a.description ? [{ label: "Notes", value: a.description }] : []),
             ]}
           />
+          {a.status !== "cancelled" && (
+            <div className="border-t border-line pt-4">
+              <h3 className="mb-2 text-[13px] font-semibold text-ink">For tax</h3>
+              <DefinitionList
+                items={[
+                  { label: "Residual expenditure brought forward", value: a.taxResidualBf === null ? "None entered (bought in a year the ERP computes)" : formatMYR(a.taxResidualBf) },
+                  { label: "Small value asset", value: a.taxSmallValue ? "Claimed in full in the year of purchase" : "No" },
+                ]}
+              />
+              <Link href={`/accounting/year-end/tax/settings?asset=${a.id}#assets`} className="mt-2 inline-block text-[12.5px] font-semibold text-ink hover:underline">
+                Capital allowances and tax values
+              </Link>
+            </div>
+          )}
         </CardBody>
       </Card>
 

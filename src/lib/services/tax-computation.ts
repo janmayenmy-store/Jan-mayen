@@ -43,13 +43,13 @@ import { db, schema, type DbOrTx } from "@/lib/db";
 import type { TaxAdjustment, TaxComputationInputs } from "@/lib/db/schema";
 import { audit } from "@/lib/audit";
 import { DomainError } from "@/lib/errors";
-import { addDays, formatDate, formatDateTime, type Period } from "@/lib/dates";
+import { addDays, formatDate, formatDateTime, localDate, type Period } from "@/lib/dates";
 import { fromSen, toSen, type Sen } from "@/lib/money";
 import { getSettings } from "@/lib/settings";
 import type { ReportDoc } from "@/lib/export";
 import { accountBalances } from "./ledger";
 import { isProfitAndLoss } from "./analytics/finance";
-import { fyFor } from "./year-end";
+import { financialYears, fyFor } from "./year-end";
 
 export class TaxError extends DomainError {}
 
@@ -379,6 +379,43 @@ export async function saveAssetTax(userId: string, assetId: string, input: Asset
   });
 }
 
+/** Asset categories with their capital allowance rates and how many assets in use (not disposed of or cancelled) they hold. */
+export async function categoryAllowances() {
+  return db()
+    .select({
+      id: schema.assetCategories.id,
+      name: schema.assetCategories.name,
+      isActive: schema.assetCategories.isActive,
+      caInitialPct: schema.assetCategories.caInitialPct,
+      caAnnualPct: schema.assetCategories.caAnnualPct,
+      caQeCap: schema.assetCategories.caQeCap,
+      assets: sql<number>`(SELECT COUNT(*)::int FROM fixed_assets fa WHERE fa.category_id = "asset_categories"."id" AND fa.status = 'active')`,
+    })
+    .from(schema.assetCategories)
+    .orderBy(asc(schema.assetCategories.name));
+}
+
+/** Assets that can still carry capital allowances (not cancelled), with their tax values. */
+export async function assetTaxValues() {
+  return db()
+    .select({
+      id: schema.fixedAssets.id,
+      assetNo: schema.fixedAssets.assetNo,
+      name: schema.fixedAssets.name,
+      category: schema.assetCategories.name,
+      acquisitionDate: schema.fixedAssets.acquisitionDate,
+      cost: schema.fixedAssets.cost,
+      status: schema.fixedAssets.status,
+      disposalDate: schema.fixedAssets.disposalDate,
+      taxResidualBf: schema.fixedAssets.taxResidualBf,
+      taxSmallValue: schema.fixedAssets.taxSmallValue,
+    })
+    .from(schema.fixedAssets)
+    .innerJoin(schema.assetCategories, eq(schema.assetCategories.id, schema.fixedAssets.categoryId))
+    .where(ne(schema.fixedAssets.status, "cancelled"))
+    .orderBy(asc(schema.fixedAssets.acquisitionDate), asc(schema.fixedAssets.assetNo));
+}
+
 /* ───────────────────────────── The computation ───────────────────────────── */
 
 export type TaxIssue = { level: "block" | "warn"; message: string; href?: string };
@@ -447,7 +484,8 @@ export type TaxResult = {
   issues: TaxIssue[];
 };
 
-async function yearFor(yearEnd: string): Promise<Period> {
+/** The financial year ending on `yearEnd`; refuses a date that is not a year end. */
+export async function yearFor(yearEnd: string): Promise<Period> {
   const s = await getSettings("accounting");
   const y = fyFor(yearEnd, s.financialYearStartMonth);
   if (y.end !== yearEnd) throw new TaxError(`${formatDate(yearEnd)} is not the last day of a financial year.`);
@@ -1059,12 +1097,14 @@ const basisLabel = (b: AdjustmentLine["basis"]) => ({ register: "Fixed-asset reg
 const bfLabel = (r: TaxResult) =>
   r.broughtForward?.from === "previous" ? `from the final computation for the year ended ${formatDate(r.broughtForward.yearEnd)}` : r.broughtForward?.from === "inputs" ? "entered from the tax agent's last computation" : "not available";
 
-/** Every financial year that has, or could have, a tax computation: the years with entries, latest first. */
-export async function taxYears() {
-  const rows = await db()
-    .select({ yearEnd: schema.taxComputations.yearEnd, status: schema.taxComputations.status, tax: schema.taxComputations.tax })
-    .from(schema.taxComputations)
-    .where(ne(schema.taxComputations.status, "reopened"));
-  return new Map(rows.map((r) => [r.yearEnd, r]));
+/** The financial years to choose from (latest first), the selected one (by default the latest that has ended) and each year's computation status. */
+export async function taxYearOptions(selected?: string) {
+  const [years, rows] = await Promise.all([
+    financialYears(),
+    db().select({ yearEnd: schema.taxComputations.yearEnd, status: schema.taxComputations.status }).from(schema.taxComputations).where(ne(schema.taxComputations.status, "reopened")),
+  ]);
+  const today = localDate();
+  const year = years.find((y) => y.end === selected) ?? years.find((y) => y.end < today) ?? years[0];
+  const status = new Map(rows.map((r) => [r.yearEnd, r.status]));
+  return { years: years.map((y) => ({ ...y, status: status.get(y.end) ?? null })), year };
 }
-

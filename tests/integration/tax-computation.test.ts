@@ -38,7 +38,10 @@ import {
   taxOnIncome,
   validateBands,
 } from "@/lib/services/tax-computation";
-import { toPdf, toXlsx } from "@/lib/export";
+import { toPdf, toPdfPack, toXlsx, toXlsxPack } from "@/lib/export";
+import { can } from "@/lib/auth/rbac";
+import { fixedAssetSchedule, fixedAssetScheduleDoc } from "@/lib/services/fixed-asset-schedule";
+import { yearEndPack } from "@/lib/services/year-end-pack";
 import { resetDatabase } from "../helpers/db";
 
 let fm: string;
@@ -267,3 +270,60 @@ describe("the next year (FY2025)", () => {
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
   });
 });
+
+describe("the fixed asset schedule and the year-end pack", () => {
+  const fy2024 = { start: "2024-01-01", end: "2024-12-31" };
+  const fy2025 = { start: "2025-01-01", end: "2025-12-31" };
+
+  it("moves cost and depreciation from the opening to the closing balance", async () => {
+    const y1 = await fixedAssetSchedule(fy2024);
+    expect(y1.totals).toMatchObject({ costBf: 4000, additions: 14300, disposals: 0, costCf: 18300 });
+    expect(y1.totals.accBf + y1.totals.charge - y1.totals.eliminated).toBeCloseTo(y1.totals.accCf, 2);
+    const y2 = await fixedAssetSchedule(fy2025);
+    // Cost carried forward is next year's cost brought forward; the two disposals leave the register.
+    expect([y2.totals.costBf, y2.totals.disposals, y2.totals.costCf]).toEqual([18300, 12500, 5800]);
+    expect(y2.totals.accBf).toBeCloseTo(y1.totals.accCf, 2);
+    expect(y2.rows.reduce((n, r) => n + (r.proceeds ?? 0), 0)).toBe(10200);
+    const doc = await fixedAssetScheduleDoc(fy2025);
+    expect(doc.sheets.map((s) => s.name)).toEqual(["Cost", "Accumulated depreciation", "Disposals", "Ledger comparison", "Assets"]);
+  });
+
+  it("puts every report for the year in one workbook and one PDF", async () => {
+    const { pack, docs } = await yearEndPack(fy2024, (p) => can("finance_manager", p), "Finance");
+    const titles = docs.map((d) => d.title);
+    expect(titles[0]).toMatch(/Profit and loss|Income statement/i);
+    expect(titles.some((t) => /Tax computation/i.test(t))).toBe(true);
+    expect(titles.some((t) => /Fixed asset schedule/i.test(t))).toBe(true);
+    expect(titles.at(-1)).toMatch(/General ledger/i);
+    expect(pack.meta.find((m) => m.label === "Year of assessment")?.value).toBe("2024");
+    expect(pack.meta.find((m) => m.label === "Year-end close")?.value).toMatch(/^Closed/);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await toXlsxPack(pack, docs)) as unknown as ArrayBuffer);
+    const names = wb.worksheets.map((w) => w.name);
+    expect(names[0]).toBe("Contents");
+    expect(names.length).toBe(1 + docs.reduce((n, d) => n + d.sheets.length + (d.kpis?.length || d.meta.length || d.notes.length ? 1 : 0), 0));
+    expect(names.every((n) => n.length <= 31)).toBe(true);
+    expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(names.length);
+    expect(names.slice(1).every((n) => /^\d\d /.test(n))).toBe(true);
+    const contents = wb.getWorksheet("Contents")!;
+    expect(contents.getCell("A1").value).toBe(pack.title);
+    const listed: string[] = [];
+    contents.eachRow((row) => {
+      if (/^\d\d$/.test(String(row.getCell(1).value ?? ""))) listed.push(String(row.getCell(2).value));
+    });
+    expect(listed).toEqual(titles);
+
+    const pdf = await toPdfPack(pack, docs);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(10000);
+  });
+
+  it("leaves out reports the user may not see", async () => {
+    const { docs } = await yearEndPack(fy2024, (p) => p !== "inventory.valuation" && p !== "purchasing.view", "Someone");
+    const titles = docs.map((d) => d.title).join(" | ");
+    expect(titles).not.toMatch(/Stock valuation/i);
+    expect(titles).not.toMatch(/Purchase report/i);
+  });
+});
+

@@ -3,8 +3,9 @@
 How a financial year is closed in the ERP, and what the close does and does not do.
 
 The ERP keeps **management accounts**. The year-end close allocates the year's profit in those accounts to the
-partners. It does not file anything, and it does not replace the accountant's or tax agent's work on the
-statutory accounts and the tax computation.
+partners. The ERP then prepares a draft income tax computation and a year-end pack of reports for the tax agent.
+It does not file anything, and it does not replace the accountant's or tax agent's work on the statutory accounts
+and the tax return.
 
 ## Set up the partners first
 
@@ -112,5 +113,109 @@ Post the corrections, then close the year again. The new close posts a fresh all
   Adjust it with a manual journal between the partners' current accounts: either date it in the next year, or
   reopen the year, post it dated the year end and close the year again. The journal is not income or expense, so
   the second close allocates the same profit and the adjustment stays.
-- Taxable income is not the accounting profit. The tax agent's computation (add-backs, capital allowances) is
-  separate from the allocation made here.
+- Taxable income is not the accounting profit. The tax computation below starts from the accounting profit, but
+  it does not change the allocation made at the close.
+
+## Tax computation
+
+Accounting → Year-end → **Tax computation**. One computation per financial year. The year of assessment (YA) is
+the calendar year in which the financial year ends.
+
+The ERP supplies no tax rates of its own. Everything the computation needs is entered and confirmed by a person,
+normally on the tax agent's advice, in **Tax settings**:
+
+| Setting | Who | Notes |
+| --- | --- | --- |
+| Income tax rates for each YA | Finance Manager, Director, Super Administrator | Chargeable income bands, the small value asset limits (per asset and per year) and the source, which is required. The form can start from published figures, each with its source. A rate set used by a final computation cannot be changed. |
+| Tax treatment of each income and expense account | Accountant and above | Expenses: deductible, not deductible, or partly deductible (a percentage). Income: taxable or not taxable. Every account with activity in the year needs one. |
+| Capital allowance rates for each asset category | Accountant and above | Initial and annual allowance (both or neither, together at most 100%), and an optional cap on qualifying expenditure. |
+| Tax values of each asset | Accountant and above | Residual expenditure brought forward, for assets bought before the first computation made in the ERP. Whether the asset is claimed as a small value asset. |
+
+What the ERP adjusts by itself:
+
+- Depreciation and disposal gains or losses posted by the fixed-asset register are reversed; capital allowances
+  replace them. Anything else posted to those accounts (a manual journal, say) needs a treatment like any account.
+- Tax expense accounts are added back.
+
+The computation, in order:
+
+1. Net profit per the accounts, plus or minus the adjustments above, the account treatments and adjustments
+   entered by hand at the business stage, gives the adjusted income (or loss).
+2. Add balancing charges. Deduct this year's capital allowances and the unabsorbed ones brought forward, up to the
+   income left. The rest is carried forward. This gives statutory income.
+3. Deduct business losses brought forward, then add other statutory income entered by hand. This gives aggregate
+   income.
+4. Deduct this year's business loss and other deductions entered by hand. This gives chargeable income, never
+   below zero. The rest of the loss is carried forward.
+5. Apply the confirmed bands to work out the tax.
+
+Capital allowances are worked out per asset in the register:
+
+- **Qualifying expenditure** is the cost, up to the category's cap if it has one.
+- **Year of purchase:** initial and annual allowance at the category's rates. A small value asset gets 100%
+  instead, within the YA's limits. One over a limit gets normal allowances, with a warning.
+- **Later years:** annual allowance, up to the residual expenditure left.
+- **Year of disposal:** no initial or annual allowance. Instead, a balancing allowance (residual less the disposal
+  value), or a balancing charge (disposal value less residual, no more than the allowances claimed). A disposal
+  within two years of purchase is flagged for the tax agent.
+
+Amounts brought forward come from the previous year's final computation: residual expenditure, unabsorbed
+allowances and losses. The first computation in the ERP takes them from the tax agent's last computation, entered
+on the draft.
+
+A computation cannot be finalised while any of these is open:
+
+- an account with activity has no treatment;
+- there are no rates for the YA;
+- an asset category in use has no allowance rates;
+- an asset bought before the year has no residual brought forward;
+- it is the first computation and the amounts brought forward are not entered;
+- the previous year is not final;
+- a later year is already final;
+- the financial year is not closed.
+
+Finalising (Finance Manager and above) stores the whole result. The database refuses any change to a final
+computation other than reopening it. Reopening is done by a Director or the Super Administrator, with a reason,
+and only for the latest final year. The reopened computation stays on record, and a new draft starts from the same
+inputs. If the profit in the accounts changes after finalising, the page shows the difference.
+
+Exports: Excel and PDF, with the computation, the capital allowance schedule and a detail sheet per asset. Every
+change to rates, treatments, allowance rates, asset values and the draft is in the audit log.
+
+## Year-end pack
+
+Accounting → Year-end → **Year-end pack** (Excel or PDF), also on the tax computation page. One file, as at the
+year end, for the tax agent:
+
+- profit and loss, balance sheet and cash flow (with the previous year);
+- trial balance;
+- statement of changes in equity, and retained earnings by year;
+- fixed asset schedule (cost and depreciation brought forward, additions, disposals, carried forward, and a
+  comparison with the ledger);
+- the tax computation and capital allowances;
+- a bank reconciliation for each active bank account;
+- stock valuation;
+- payables ageing;
+- purchase report;
+- SST summary;
+- the general ledger.
+
+The Excel file starts with a contents sheet. Each report's sheets are numbered "01 …", "02 …". The PDF starts
+with a contents page listing the page each report begins on. The pack shows whether the year is closed and whether
+the computation is final, so a draft pack cannot be mistaken for the final one. Stock valuation and the purchase
+report are left out for a user without access to them.
+
+The fixed asset schedule is also on its own, under Accounting → Fixed assets.
+
+## Tax computation limits
+
+- **Rates.** Only the rates for YA 2023 and 2024 (companies) and the LLP rates from Public Ruling 8/2022 were
+  checked against LHDN publications. No LHDN page checked gives rates for YA 2025 or later, so confirm each year's
+  rates with the tax agent.
+- **Losses and deductions.** Time limits on carrying losses forward are not applied, nor are caps on donations or
+  other deductions. Enter those as hand adjustments on the tax agent's advice.
+- **Receivables.** Receivables ageing is not in the pack: it is a current view, not one as at a past date. The
+  trial balance and general ledger show trade receivables at the year end.
+- **Not covered.** Assets on hire purchase, and the restrictions on some motor cars, are not modelled beyond the
+  category's cap on qualifying expenditure. Neither is the withdrawal of allowances on early disposal, which is
+  only flagged.

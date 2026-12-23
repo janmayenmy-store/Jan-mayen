@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ActionButton } from "@/components/forms/action-button";
+import { ExportLinks } from "@/components/export-links";
 import { Badge, Card, CardBody, CardHeader, DefinitionList, EmptyState, LinkButton, Notice, Stat, Table } from "@/components/ui";
 import { can } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
@@ -73,6 +74,7 @@ export default async function YearEndPage({ searchParams }: { searchParams: Sear
         <div className="flex flex-wrap gap-2">
           <LinkButton href="/accounting/year-end/partners">Partners and ratios</LinkButton>
           <LinkButton href="/accounting/equity">Changes in equity</LinkButton>
+          <LinkButton href={`/accounting/year-end/tax?yearEnd=${selected.year.end}`}>Tax computation</LinkButton>
         </div>
       </div>
 
@@ -119,7 +121,11 @@ export default async function YearEndPage({ searchParams }: { searchParams: Sear
 
       <div className="grid gap-5 xl:grid-cols-[1.1fr_1fr] xl:items-start">
         <Card>
-          <CardHeader title={`Year ended ${formatDate(st.year.end)}`} description={formatPeriod(st.year)} />
+          <CardHeader
+            title={`Year ended ${formatDate(st.year.end)}`}
+            description={formatPeriod(st.year)}
+            actions={<ExportLinks href={`/api/accounting/year-end/pack?yearEnd=${st.year.end}`} formats={["xlsx", "pdf"]} label="Year-end pack" />}
+          />
           <CardBody className="space-y-5">
             <div className="grid gap-3 sm:grid-cols-3">
               <Stat label={st.profitSen >= 0 ? "Profit for the year" : "Loss for the year"} value={formatMYR(st.profitSen / 100)} />

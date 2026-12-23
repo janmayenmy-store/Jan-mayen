@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { DepreciationRunForm } from "@/components/accounting/depreciation-run-form";
 import { ActionButton } from "@/components/forms/action-button";
 import { EntityForm } from "@/components/forms/entity-form";
+import { ExportLinks } from "@/components/export-links";
 import { SelectFilter } from "@/components/forms/filters";
 import { Badge, Card, CardBody, CardHeader, EmptyState, LinkButton, Notice, Stat, Table } from "@/components/ui";
 import { can } from "@/lib/auth/rbac";
@@ -12,6 +13,7 @@ import { db, schema } from "@/lib/db";
 import { formatDate, localDate } from "@/lib/dates";
 import { formatMYR, fromSen, sumSen } from "@/lib/money";
 import { readParams, type SearchParams } from "@/lib/page";
+import { taxYearOptions } from "@/lib/services/tax-computation";
 import { firstOfMonth, monthLabel } from "@/lib/services/fixed-assets";
 import { assetCategoryOptions, depreciationRuns, listAssets, unregisteredInvoiceLines } from "@/lib/services/fixed-assets-queries";
 
@@ -39,6 +41,7 @@ export default async function FixedAssetsPage({ searchParams }: { searchParams: 
       .where(or(eq(schema.accounts.subtype, "fixed_asset"), eq(schema.accounts.type, "expense")))
       .orderBy(asc(schema.accounts.code)),
   ]);
+  const lastYearEnd = (await taxYearOptions()).year?.end;
   const held = status === "active" ? assets : (await listAssets({ status: "active" }));
   const totals = { cost: sumSen(held.map((a) => a.cost)), accumulated: sumSen(held.map((a) => a.accumulated)) };
   const today = localDate();
@@ -64,11 +67,14 @@ export default async function FixedAssetsPage({ searchParams }: { searchParams: 
           />
           <SelectFilter basePath="/accounting/assets" params={params} name="category" label="Category" emptyLabel="All categories" options={categories.map((c) => ({ value: c.id, label: c.name }))} />
         </div>
-        {manage && (
-          <LinkButton href="/accounting/assets/new" variant="primary">
-            <Plus size={15} aria-hidden /> Register asset
-          </LinkButton>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {lastYearEnd && <ExportLinks href={`/api/accounting/assets/schedule?yearEnd=${lastYearEnd}`} formats={["xlsx", "pdf"]} label={`Schedule FY ${lastYearEnd.slice(0, 4)}`} />}
+          {manage && (
+            <LinkButton href="/accounting/assets/new" variant="primary">
+              <Plus size={15} aria-hidden /> Register asset
+            </LinkButton>
+          )}
+        </div>
       </div>
 
       <Card>
