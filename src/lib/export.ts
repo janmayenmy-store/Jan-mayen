@@ -90,13 +90,26 @@ const XLSX_FORMATS: Partial<Record<Format, string>> = {
   percent: "0.0%",
 };
 
-export async function toXlsx(doc: Pick<ReportDoc, "title" | "meta" | "sheets" | "notes"> & { kpis?: Kpi[] }): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = "JAN MAYEN ERP";
-  wb.created = new Date();
+type XlsxDoc = Pick<ReportDoc, "title" | "meta" | "sheets" | "notes"> & { kpis?: Kpi[]; subtitle?: string };
+
+/** A sheet name Excel accepts (31 characters, no []:*?/\), unique within the workbook. */
+function sheetName(raw: string, used: Set<string>): string {
+  const clean = raw.replace(/[\\/?*[\]:]/g, " ").trim() || "Sheet";
+  let name = clean.slice(0, 31);
+  for (let i = 2; used.has(name.toLowerCase()); i++) name = `${clean.slice(0, 31 - String(i).length - 1)} ${i}`;
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/** Adds a report's summary sheet (if it has one) and its tables; `prefix` goes before each sheet name. */
+function addDocSheets(wb: ExcelJS.Workbook, doc: XlsxDoc, used: Set<string>, prefix = "", summaryName = "Summary"): string[] {
+  const names: string[] = [];
   if (doc.kpis?.length || doc.meta.length || doc.notes.length) {
-    const ws = wb.addWorksheet("Summary");
+    const name = sheetName(`${prefix}${summaryName}`, used);
+    names.push(name);
+    const ws = wb.addWorksheet(name);
     ws.addRow([doc.title]).font = { bold: true, size: 14 };
+    if (doc.subtitle) ws.addRow([doc.subtitle]).font = { color: { argb: "FF6B6B6B" } };
     for (const m of doc.meta) ws.addRow([m.label, m.value]);
     ws.addRow([]);
     if (doc.kpis?.length) {
@@ -120,11 +133,9 @@ export async function toXlsx(doc: Pick<ReportDoc, "title" | "meta" | "sheets" | 
     ws.getColumn(3).width = 18;
     ws.getColumn(4).width = 12;
   }
-  const used = new Set<string>();
   for (const sheet of doc.sheets) {
-    let name = sheet.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet";
-    for (let i = 2; used.has(name); i++) name = `${sheet.name.slice(0, 28)} ${i}`;
-    used.add(name);
+    const name = sheetName(`${prefix}${sheet.name}`, used);
+    names.push(name);
     const ws = wb.addWorksheet(name);
     ws.columns = sheet.columns.map((c) => ({ header: c.label, key: c.key, width: c.width ?? Math.min(Math.max(c.label.length + 4, c.format === "text" ? 24 : 14), 60) }));
     ws.getRow(1).font = { bold: true };
@@ -147,126 +158,234 @@ export async function toXlsx(doc: Pick<ReportDoc, "title" | "meta" | "sheets" | 
       ws.addRow([sheet.note]).font = { italic: true, color: { argb: "FF6B6B6B" } };
     }
   }
+  return names;
+}
+
+function newWorkbook() {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "JAN MAYEN ERP";
+  wb.created = new Date();
+  return wb;
+}
+
+export async function toXlsx(doc: XlsxDoc): Promise<Buffer> {
+  const wb = newWorkbook();
+  addDocSheets(wb, doc, new Set());
   return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/** A pack of reports in one workbook: a contents sheet, then each report's sheets numbered "01 …", "02 …". */
+export async function toXlsxPack(pack: { title: string; meta: { label: string; value: string }[]; notes?: string[] }, docs: XlsxDoc[]): Promise<Buffer> {
+  const wb = newWorkbook();
+  const used = new Set<string>(["contents"]);
+  const contents = wb.addWorksheet("Contents");
+  const entries = docs.map((d, i) => {
+    const n = String(i + 1).padStart(2, "0");
+    return { n, doc: d, sheets: addDocSheets(wb, d, used, `${n} `, d.title) };
+  });
+  contents.addRow([pack.title]).font = { bold: true, size: 14 };
+  for (const m of pack.meta) contents.addRow([m.label, m.value]);
+  contents.addRow([]);
+  const h = contents.addRow(["No.", "Report", "Basis", "Sheets"]);
+  h.font = { bold: true };
+  for (const e of entries) contents.addRow([e.n, e.doc.title, e.doc.subtitle ?? "", e.sheets.join(", ")]);
+  if (pack.notes?.length) {
+    contents.addRow([]);
+    for (const n of pack.notes) contents.addRow([n]).font = { italic: true, color: { argb: "FF6B6B6B" } };
+  }
+  contents.getColumn(1).width = 8;
+  contents.getColumn(2).width = 40;
+  contents.getColumn(3).width = 50;
+  contents.getColumn(4).width = 80;
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+const INK = "#141414";
+const MUTED = "#6b6b6b";
+const RULE = "#d9d6d1";
+type Pdf = InstanceType<typeof PDFDocument>;
+
+function newPdf(title: string): { pdf: Pdf; done: Promise<Buffer> } {
+  const pdf = new PDFDocument({ size: "A4", margin: 42, info: { Title: title, Author: "JAN MAYEN ERP" }, bufferPages: true });
+  const chunks: Buffer[] = [];
+  const done = new Promise<Buffer>((resolve, reject) => {
+    pdf.on("data", (c: Buffer) => chunks.push(c));
+    pdf.on("end", () => resolve(Buffer.concat(chunks)));
+    pdf.on("error", reject);
+  });
+  return { pdf, done };
+}
+
+/** Draws a report from the current position: title, metadata, KPI grid, tables, notes. */
+function drawDoc(pdf: Pdf, doc: ReportDoc) {
+  const left = pdf.page.margins.left;
+  const width = pdf.page.width - left - pdf.page.margins.right;
+  const bottom = () => pdf.page.height - pdf.page.margins.bottom;
+  const ensure = (h: number) => {
+    if (pdf.y + h > bottom()) pdf.addPage();
+  };
+
+  pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text("JAN MAYEN", left, pdf.page.margins.top, { characterSpacing: 2 });
+  pdf.moveDown(0.6);
+  pdf.fillColor(INK).font("Helvetica-Bold").fontSize(18).text(doc.title);
+  if (doc.subtitle) pdf.fillColor(MUTED).font("Helvetica").fontSize(10).text(doc.subtitle);
+  pdf.moveDown(0.5);
+  for (const m of doc.meta) {
+    pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text(`${m.label}: `, { continued: true }).fillColor(INK).text(m.value);
+  }
+  pdf.moveDown(0.8);
+
+  if (doc.kpis.length) {
+    const cols = 3;
+    const cellW = width / cols;
+    const cellH = 46;
+    for (let i = 0; i < doc.kpis.length; i += cols) {
+      ensure(cellH + 6);
+      const y = pdf.y;
+      doc.kpis.slice(i, i + cols).forEach((k, j) => {
+        const x = left + j * cellW;
+        pdf.moveTo(x, y).lineTo(x + cellW - 8, y).lineWidth(0.5).strokeColor(RULE).stroke();
+        pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(k.label.toUpperCase(), x, y + 6, { width: cellW - 12, characterSpacing: 0.5 });
+        pdf.fillColor(INK).font("Helvetica-Bold").fontSize(13).text(formatValue(k.value, k.format), x, y + 17, { width: cellW - 12 });
+        if (k.previous !== undefined) {
+          const ch = k.value !== null && k.previous !== null && k.previous !== 0 ? (k.value - k.previous) / Math.abs(k.previous) : null;
+          const txt = ch === null ? `prev. ${formatValue(k.previous, k.format)}` : `${ch >= 0 ? "+" : ""}${(ch * 100).toFixed(1)}% vs prev. ${formatValue(k.previous, k.format)}`;
+          pdf.fillColor(MUTED).font("Helvetica").fontSize(7).text(txt, x, y + 33, { width: cellW - 12 });
+        }
+      });
+      pdf.y = y + cellH;
+    }
+    pdf.x = left;
+    pdf.moveDown(0.6);
+  }
+
+  for (const sheet of doc.sheets) {
+    ensure(60);
+    pdf.x = left;
+    pdf.fillColor(INK).font("Helvetica-Bold").fontSize(11).text(sheet.name);
+    pdf.moveDown(0.3);
+    if (!sheet.rows.length) {
+      pdf.fillColor(MUTED).font("Helvetica").fontSize(8.5).text("No records for this period.");
+      pdf.moveDown(0.8);
+      continue;
+    }
+    if (sheet.pdfRows === 0) {
+      pdf.fillColor(MUTED).font("Helvetica").fontSize(8.5).text(`${sheet.rows.length} row${sheet.rows.length === 1 ? "" : "s"}, in the Excel export only.`);
+      pdf.moveDown(0.8);
+      continue;
+    }
+    const cols = sheet.columns.slice(0, 7);
+    const weights = cols.map((c) => (c.format === "text" || !c.format ? 2.2 : 1));
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    const widths = weights.map((w) => (w / totalW) * width);
+    const drawHeader = () => {
+      const y = pdf.y;
+      let x = left;
+      cols.forEach((c, i) => {
+        pdf.fillColor(MUTED).font("Helvetica-Bold").fontSize(7).text(c.label.toUpperCase(), x, y, { width: widths[i] - 4, align: c.format && c.format !== "text" ? "right" : "left" });
+        x += widths[i];
+      });
+      pdf.y = y + 12;
+      pdf.moveTo(left, pdf.y).lineTo(left + width, pdf.y).lineWidth(0.5).strokeColor(RULE).stroke();
+      pdf.y += 3;
+    };
+    drawHeader();
+    const pdfRows = sheet.pdfRows ?? 60;
+    for (const r of sheet.rows.slice(0, pdfRows)) {
+      const texts = cols.map((c) => formatValue(r[c.key], c.format));
+      const h = Math.max(...texts.map((t, i) => pdf.font("Helvetica").fontSize(8).heightOfString(t, { width: widths[i] - 4 }))) + 3;
+      if (pdf.y + h > bottom()) {
+        pdf.addPage();
+        drawHeader();
+      }
+      const y = pdf.y;
+      let x = left;
+      const face = r.kind === "total" || r.kind === "heading" ? "Helvetica-Bold" : "Helvetica";
+      texts.forEach((t, i) => {
+        pdf.fillColor(INK).font(face).fontSize(8).text(t, x, y, { width: widths[i] - 4, align: cols[i].format && cols[i].format !== "text" ? "right" : "left" });
+        x += widths[i];
+      });
+      pdf.y = y + h;
+    }
+    pdf.x = left;
+    if (sheet.rows.length > pdfRows) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(`Showing ${pdfRows} of ${sheet.rows.length} rows. The Excel export contains all rows.`);
+    if (sheet.columns.length > 7) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text("Some columns are only in the Excel export.");
+    if (sheet.note) pdf.fillColor(MUTED).font("Helvetica-Oblique").fontSize(7.5).text(sheet.note, { width });
+    pdf.moveDown(0.9);
+  }
+
+  if (doc.notes.length) {
+    ensure(40);
+    pdf.x = left;
+    pdf.fillColor(INK).font("Helvetica-Bold").fontSize(10).text("Data notes");
+    pdf.moveDown(0.2);
+    for (const n of doc.notes) pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text(`• ${n}`, { width });
+  }
+}
+
+/** Writes "label · page i of n" at the foot of every page; `label` may depend on the page. */
+function drawFooters(pdf: Pdf, label: (page: number) => string) {
+  const range = pdf.bufferedPageRange();
+  for (let i = range.start; i < range.start + range.count; i++) {
+    pdf.switchToPage(i);
+    const left = pdf.page.margins.left;
+    const width = pdf.page.width - left - pdf.page.margins.right;
+    pdf.page.margins.bottom = 0; // footer sits inside the bottom margin; avoid an automatic page break
+    pdf.fillColor(MUTED).font("Helvetica").fontSize(7).text(`${label(i)} · page ${i + 1} of ${range.count}`, left, pdf.page.height - 30, { width, align: "right", lineBreak: false });
+  }
 }
 
 /** A4 PDF in the ERP's monochrome style: title, metadata, KPI grid, tables, notes. */
 export function toPdf(doc: ReportDoc): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 42, info: { Title: doc.title, Author: "JAN MAYEN ERP" }, bufferPages: true });
-    const chunks: Buffer[] = [];
-    pdf.on("data", (c: Buffer) => chunks.push(c));
-    pdf.on("end", () => resolve(Buffer.concat(chunks)));
-    pdf.on("error", reject);
+  const { pdf, done } = newPdf(doc.title);
+  drawDoc(pdf, doc);
+  drawFooters(pdf, () => doc.title);
+  pdf.end();
+  return done;
+}
 
-    const INK = "#141414";
-    const MUTED = "#6b6b6b";
-    const RULE = "#d9d6d1";
-    const left = pdf.page.margins.left;
-    const width = pdf.page.width - left - pdf.page.margins.right;
-    const bottom = () => pdf.page.height - pdf.page.margins.bottom;
-    const ensure = (h: number) => {
-      if (pdf.y + h > bottom()) pdf.addPage();
-    };
+/** A pack of reports in one PDF: a contents page with each report's first page, then each report from a new page. */
+export function toPdfPack(pack: { title: string; meta: { label: string; value: string }[]; notes?: string[] }, docs: ReportDoc[]): Promise<Buffer> {
+  const { pdf, done } = newPdf(pack.title);
+  const starts: number[] = [];
+  for (const d of docs) {
+    pdf.addPage();
+    starts.push(pdf.bufferedPageRange().count - 1);
+    drawDoc(pdf, d);
+  }
+  const titleAt = (page: number) => {
+    let k = -1;
+    starts.forEach((s, i) => {
+      if (s <= page) k = i;
+    });
+    return k < 0 ? pack.title : `${pack.title} · ${docs[k].title}`;
+  };
 
-    pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text("JAN MAYEN", left, 42, { characterSpacing: 2 });
-    pdf.moveDown(0.6);
-    pdf.fillColor(INK).font("Helvetica-Bold").fontSize(18).text(doc.title);
-    if (doc.subtitle) pdf.fillColor(MUTED).font("Helvetica").fontSize(10).text(doc.subtitle);
-    pdf.moveDown(0.5);
-    for (const m of doc.meta) {
-      pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text(`${m.label}: `, { continued: true }).fillColor(INK).text(m.value);
-    }
-    pdf.moveDown(0.8);
-
-    if (doc.kpis.length) {
-      const cols = 3;
-      const cellW = width / cols;
-      const cellH = 46;
-      for (let i = 0; i < doc.kpis.length; i += cols) {
-        ensure(cellH + 6);
-        const y = pdf.y;
-        doc.kpis.slice(i, i + cols).forEach((k, j) => {
-          const x = left + j * cellW;
-          pdf.moveTo(x, y).lineTo(x + cellW - 8, y).lineWidth(0.5).strokeColor(RULE).stroke();
-          pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(k.label.toUpperCase(), x, y + 6, { width: cellW - 12, characterSpacing: 0.5 });
-          pdf.fillColor(INK).font("Helvetica-Bold").fontSize(13).text(formatValue(k.value, k.format), x, y + 17, { width: cellW - 12 });
-          if (k.previous !== undefined) {
-            const ch = k.value !== null && k.previous !== null && k.previous !== 0 ? (k.value - k.previous) / Math.abs(k.previous) : null;
-            const txt = ch === null ? `prev. ${formatValue(k.previous, k.format)}` : `${ch >= 0 ? "+" : ""}${(ch * 100).toFixed(1)}% vs prev. ${formatValue(k.previous, k.format)}`;
-            pdf.fillColor(MUTED).font("Helvetica").fontSize(7).text(txt, x, y + 33, { width: cellW - 12 });
-          }
-        });
-        pdf.y = y + cellH;
-      }
-      pdf.x = left;
-      pdf.moveDown(0.6);
-    }
-
-    for (const sheet of doc.sheets) {
-      ensure(60);
-      pdf.x = left;
-      pdf.fillColor(INK).font("Helvetica-Bold").fontSize(11).text(sheet.name);
-      pdf.moveDown(0.3);
-      if (!sheet.rows.length) {
-        pdf.fillColor(MUTED).font("Helvetica").fontSize(8.5).text("No records for this period.");
-        pdf.moveDown(0.8);
-        continue;
-      }
-      const cols = sheet.columns.slice(0, 7);
-      const weights = cols.map((c) => (c.format === "text" || !c.format ? 2.2 : 1));
-      const totalW = weights.reduce((a, b) => a + b, 0);
-      const widths = weights.map((w) => (w / totalW) * width);
-      const drawHeader = () => {
-        const y = pdf.y;
-        let x = left;
-        cols.forEach((c, i) => {
-          pdf.fillColor(MUTED).font("Helvetica-Bold").fontSize(7).text(c.label.toUpperCase(), x, y, { width: widths[i] - 4, align: c.format && c.format !== "text" ? "right" : "left" });
-          x += widths[i];
-        });
-        pdf.y = y + 12;
-        pdf.moveTo(left, pdf.y).lineTo(left + width, pdf.y).lineWidth(0.5).strokeColor(RULE).stroke();
-        pdf.y += 3;
-      };
-      drawHeader();
-      const pdfRows = sheet.pdfRows ?? 60;
-      for (const r of sheet.rows.slice(0, pdfRows)) {
-        const texts = cols.map((c) => formatValue(r[c.key], c.format));
-        const h = Math.max(...texts.map((t, i) => pdf.font("Helvetica").fontSize(8).heightOfString(t, { width: widths[i] - 4 }))) + 3;
-        if (pdf.y + h > bottom()) {
-          pdf.addPage();
-          drawHeader();
-        }
-        const y = pdf.y;
-        let x = left;
-        const face = r.kind === "total" || r.kind === "heading" ? "Helvetica-Bold" : "Helvetica";
-        texts.forEach((t, i) => {
-          pdf.fillColor(INK).font(face).fontSize(8).text(t, x, y, { width: widths[i] - 4, align: cols[i].format && cols[i].format !== "text" ? "right" : "left" });
-          x += widths[i];
-        });
-        pdf.y = y + h;
-      }
-      pdf.x = left;
-      if (sheet.rows.length > pdfRows) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(`Showing ${pdfRows} of ${sheet.rows.length} rows. The Excel export contains all rows.`);
-      if (sheet.columns.length > 7) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text("Some columns are only in the Excel export.");
-      if (sheet.note) pdf.fillColor(MUTED).font("Helvetica-Oblique").fontSize(7.5).text(sheet.note);
-      pdf.moveDown(0.9);
-    }
-
-    if (doc.notes.length) {
-      ensure(40);
-      pdf.x = left;
-      pdf.fillColor(INK).font("Helvetica-Bold").fontSize(10).text("Data notes");
-      pdf.moveDown(0.2);
-      for (const n of doc.notes) pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text(`• ${n}`, { width });
-    }
-
-    const range = pdf.bufferedPageRange();
-    for (let i = range.start; i < range.start + range.count; i++) {
-      pdf.switchToPage(i);
-      pdf.page.margins.bottom = 0; // footer sits inside the bottom margin; avoid an automatic page break
-      pdf.fillColor(MUTED).font("Helvetica").fontSize(7).text(`${doc.title} · page ${i + 1} of ${range.count}`, left, pdf.page.height - 30, { width, align: "right", lineBreak: false });
-    }
-    pdf.end();
+  pdf.switchToPage(0);
+  const left = pdf.page.margins.left;
+  const width = pdf.page.width - left - pdf.page.margins.right;
+  pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text("JAN MAYEN", left, pdf.page.margins.top, { characterSpacing: 2 });
+  pdf.moveDown(0.6);
+  pdf.fillColor(INK).font("Helvetica-Bold").fontSize(20).text(pack.title);
+  pdf.moveDown(0.5);
+  for (const m of pack.meta) pdf.fillColor(MUTED).font("Helvetica").fontSize(9).text(`${m.label}: `, { continued: true }).fillColor(INK).text(m.value);
+  pdf.moveDown(1);
+  pdf.fillColor(INK).font("Helvetica-Bold").fontSize(11).text("Contents");
+  pdf.moveDown(0.4);
+  docs.forEach((d, i) => {
+    const y = pdf.y;
+    pdf.fillColor(INK).font("Helvetica").fontSize(9).text(`${String(i + 1).padStart(2, "0")}  ${d.title}`, left, y, { width: width - 60 });
+    const after = pdf.y;
+    pdf.fillColor(INK).font("Helvetica").fontSize(9).text(`page ${starts[i] + 1}`, left + width - 60, y, { width: 60, align: "right" });
+    pdf.y = after;
+    if (d.subtitle) pdf.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(`      ${d.subtitle}`, left, pdf.y, { width: width - 60 });
+    pdf.moveDown(0.25);
   });
+  if (pack.notes?.length) {
+    pdf.moveDown(0.8);
+    for (const n of pack.notes) pdf.fillColor(MUTED).font("Helvetica").fontSize(8).text(`• ${n}`, left, pdf.y, { width });
+  }
+  drawFooters(pdf, titleAt);
+  pdf.end();
+  return done;
 }

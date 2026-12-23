@@ -1388,6 +1388,15 @@ export const assetCategories = pgTable("asset_categories", {
     .references(() => accounts.id),
   defaultLifeMonths: integer("default_life_months").notNull(),
   isActive: boolean("is_active").notNull().default(true),
+  /**
+   * Capital allowance rates for the class of asset (Schedule 3, Income Tax Act 1967), entered by the user and
+   * confirmed with the tax agent: nothing is assumed. Null until set; the tax computation refuses to finalise
+   * while an asset in use has a category without rates.
+   */
+  caInitialPct: numeric("ca_initial_pct", { precision: 5, scale: 2 }),
+  caAnnualPct: numeric("ca_annual_pct", { precision: 5, scale: 2 }),
+  /** Most qualifying expenditure allowed per asset (e.g. a restricted motor car), if any. */
+  caQeCap: money("ca_qe_cap"),
   createdAt: createdAt(),
 });
 
@@ -1429,6 +1438,13 @@ export const fixedAssets = pgTable(
     disposalDate: date("disposal_date"),
     disposalProceeds: money("disposal_proceeds"),
     disposalNote: text("disposal_note"),
+    /**
+     * Residual expenditure for tax brought into the first tax computation made in the ERP, from the tax agent's
+     * last computation. Needed for an asset bought before that year; later years carry it forward themselves.
+     */
+    taxResidualBf: money("tax_residual_bf"),
+    /** Claimed as a small value asset (100% special allowance) in the year of purchase, within the limits for the year. */
+    taxSmallValue: boolean("tax_small_value").notNull().default(false),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -2257,3 +2273,81 @@ export const variantCostHistory = pgTable(
   },
   (t) => [index("variant_cost_history_idx").on(t.variantId, t.effectiveAt)],
 );
+
+/* ───────────────────────────── Tax computation ───────────────────────────── */
+
+/**
+ * Income tax rates for a year of assessment, as confirmed by a person with their source (an LHDN public ruling or
+ * page, or the tax agent). The ERP holds no rates of its own: a computation for a year without a rate set shows
+ * chargeable income but no tax, and cannot be finalised.
+ */
+export const taxRateSets = pgTable("tax_rate_sets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  yearOfAssessment: integer("year_of_assessment").notNull().unique(),
+  /** Chargeable income bands in ringgit, lowest first: [{ upTo, ratePct }], the last with upTo null. */
+  bands: jsonb("bands").$type<{ upTo: number | null; ratePct: number }[]>().notNull(),
+  /** Largest cost of one small value asset, and the most qualifying expenditure on them a year (null: no limit). */
+  smallValueMax: money("small_value_max"),
+  smallValueCap: money("small_value_cap"),
+  source: text("source").notNull(),
+  confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
+  confirmedAt: ts("confirmed_at").notNull().defaultNow(),
+});
+
+/**
+ * How an income or expense account is treated in the tax computation. Depreciation, tax expense and gains or
+ * losses on disposing of fixed assets are adjusted by the computation itself; every other account with
+ * activity in the year needs a treatment here before the computation can be finalised.
+ */
+export const accountTaxTreatments = pgTable(
+  "account_tax_treatments",
+  {
+    accountId: uuid("account_id")
+      .primaryKey()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    treatment: text("treatment").$type<"deductible" | "not_deductible" | "partly_deductible" | "taxable" | "not_taxable">().notNull(),
+    /** For partly deductible expenses: the share that is deductible. */
+    deductiblePct: numeric("deductible_pct", { precision: 5, scale: 2 }),
+    note: text("note"),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check("account_tax_treatments_pct_ck", sql`(${t.treatment} = 'partly_deductible') = (${t.deductiblePct} IS NOT NULL) AND (${t.deductiblePct} IS NULL OR (${t.deductiblePct} > 0 AND ${t.deductiblePct} < 100))`)],
+);
+
+/**
+ * A tax computation for a financial year (its basis period). A draft holds the inputs (adjustments and amounts
+ * brought forward) and is worked out afresh on each view; finalising stores the full result, which a database
+ * trigger keeps unchanged. A final computation can only be reopened (by a Director), which keeps it on record.
+ */
+export const taxComputations = pgTable(
+  "tax_computations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    yearEnd: date("year_end").notNull(),
+    yearOfAssessment: integer("year_of_assessment").notNull(),
+    status: text("status").$type<"draft" | "final" | "reopened">().notNull().default("draft"),
+    inputs: jsonb("inputs").$type<TaxComputationInputs>().notNull().default({ adjustments: [] }),
+    result: jsonb("result"),
+    chargeableIncome: money("chargeable_income"),
+    tax: money("tax"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    finalisedBy: uuid("finalised_by").references(() => users.id, { onDelete: "set null" }),
+    finalisedAt: ts("finalised_at"),
+    reopenedBy: uuid("reopened_by").references(() => users.id, { onDelete: "set null" }),
+    reopenedAt: ts("reopened_at"),
+    reopenReason: text("reopen_reason"),
+  },
+  (t) => [uniqueIndex("tax_computations_current_uq").on(t.yearEnd).where(sql`${t.status} <> 'reopened'`)],
+);
+
+export type TaxAdjustment = { id: string; description: string; kind: "add" | "deduct"; stage: "business" | "total"; amount: number };
+export type TaxComputationInputs = {
+  adjustments: TaxAdjustment[];
+  /** Only for the first computation made in the ERP; later years take these from the previous final computation. */
+  lossesBf?: number | null;
+  unabsorbedCaBf?: number | null;
+  note?: string | null;
+};
