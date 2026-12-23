@@ -80,7 +80,7 @@ beforeAll(async () => {
   await jn("2024-08-15", "Entertainment", "6990", "1010", 1000);
   await jn("2024-12-31", "Tax provision", "7000", "2300", 2000);
   asset.E = (
-    await createAsset(fm, { name: "Cutting table", categoryId: office, acquisitionDate: "2023-05-01", cost: 4000, usefulLifeMonths: 60, funding: "existing", openingAccumulated: 600, openingThrough: "2024-02" })
+    await createAsset(fm, { name: "Cutting table", categoryId: office, acquisitionDate: "2023-05-01", cost: 4000, usefulLifeMonths: 60, funding: "opening", openingDate: "2024-01-01", openingAccumulated: 600, openingThrough: "2024-02" })
   ).id;
   asset.A = (await createAsset(fm, { name: "Sewing machine", categoryId: office, acquisitionDate: "2024-03-01", cost: 10000, usefulLifeMonths: 60, funding: "bank", bankAccountId })).id;
   asset.B = (await createAsset(fm, { name: "Laptop", categoryId: computers, acquisitionDate: "2024-05-10", cost: 1800, usefulLifeMonths: 36, funding: "bank", bankAccountId })).id;
