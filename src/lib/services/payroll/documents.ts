@@ -5,14 +5,14 @@
  * and must be generated with the agencies' own tools or verified templates.
  */
 import PDFDocument from "pdfkit";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { ReportDoc, Sheet } from "@/lib/export";
 import { formatDate } from "@/lib/dates";
 import { getSettings } from "@/lib/settings";
 import { toSen, fromSen } from "@/lib/money";
 import { decryptPii, type EmployeePii } from "../hr";
-import { AGENCIES, PayrollError, agencyTotals, periodLabel, yearToDate } from "./payroll";
+import { AGENCIES, PayrollError, agencyTotals, periodLabel } from "./payroll";
 
 const n = (v: string | number | null | undefined) => Number(v ?? 0);
 const mask = (v: string, keep = 4) => (!v ? "" : v.length <= keep ? "•".repeat(v.length) : `${"•".repeat(Math.max(0, v.length - keep))}${v.slice(-keep)}`);
@@ -274,6 +274,45 @@ export async function runSchedule(runId: string, type: ScheduleType, revealIds: 
 
 /* ───────────── Payslip ───────────── */
 
+/**
+ * Year-to-date totals for one employee with this employer: the approved and paid runs of the year before this one,
+ * plus this payslip's own run (a draft run's payslip says DRAFT). A previous employer's pay (TP3) is not included.
+ */
+export async function payslipYearToDate(employeeId: string, run: { id: string; periodYear: number; periodMonth: number }) {
+  const t = schema.payrollItems;
+  const total = (c: typeof t.grossPay) => sql<string>`COALESCE(SUM(${c}), 0)`;
+  const [r] = await db()
+    .select({
+      grossPay: total(t.grossPay),
+      taxablePay: sql<string>`COALESCE(SUM(${t.grossNormal} + ${t.grossAdditional}), 0)`,
+      epfEmployee: total(t.epfEmployee),
+      socsoEmployee: total(t.socsoEmployee),
+      eisEmployee: total(t.eisEmployee),
+      lindungEmployee: total(t.lindungEmployee),
+      pcb: total(t.pcb),
+      zakat: total(t.zakat),
+      totalDeductions: total(t.totalDeductions),
+      netPay: total(t.netPay),
+      epfEmployer: total(t.epfEmployer),
+      socsoEmployer: total(t.socsoEmployer),
+      eisEmployer: total(t.eisEmployer),
+      hrdLevy: total(t.hrdLevy),
+    })
+    .from(t)
+    .innerJoin(schema.payrollRuns, eq(schema.payrollRuns.id, t.runId))
+    .where(
+      and(
+        eq(t.employeeId, employeeId),
+        eq(schema.payrollRuns.periodYear, run.periodYear),
+        or(
+          eq(schema.payrollRuns.id, run.id),
+          and(lt(schema.payrollRuns.periodMonth, run.periodMonth), inArray(schema.payrollRuns.status, ["approved", "paid"])),
+        ),
+      ),
+    );
+  return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Number(v)])) as { [K in keyof typeof r]: number };
+}
+
 export async function payslipPdf(itemId: string, opts: { revealIds: boolean }): Promise<{ pdf: Buffer; filename: string }> {
   const [row] = await db()
     .select({ item: schema.payrollItems, run: schema.payrollRuns, emp: schema.employees })
@@ -290,13 +329,7 @@ export async function payslipPdf(itemId: string, opts: { revealIds: boolean }): 
   const hr = await getSettings("hr");
   const pii = decryptPii(emp.pii);
   const id = ids(pii, opts.revealIds);
-  const prior = await yearToDate(db(), emp, run.periodYear, run.periodMonth);
-  const tp3 = emp.tp3Year === run.periodYear;
-  const ytd = {
-    gross: prior.gross - (tp3 ? n(emp.tp3Gross) : 0) + n(item.grossNormal) + n(item.grossAdditional),
-    epf: prior.epf - (tp3 ? n(emp.tp3Epf) : 0) + n(item.epfEmployee),
-    pcb: prior.pcb - (tp3 ? n(emp.tp3Pcb) : 0) + n(item.pcb),
-  };
+  const ytd = await payslipYearToDate(emp.id, run);
   const period = periodLabel(run.periodYear, run.periodMonth);
   const money = (v: number) => new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
 
@@ -323,15 +356,17 @@ export async function payslipPdf(itemId: string, opts: { revealIds: boolean }): 
     let y = 120;
     doc.moveTo(L, y).lineTo(L + W, y).lineWidth(0.6).strokeColor(RULE).stroke();
     y += 10;
+    // Two columns, read across: who and where they work, then their registration numbers.
     const info: [string, string][] = [
       ["Employee", `${p.fullName} (${p.employeeNo})`],
-      ["Position", [p.position, p.department].filter(Boolean).join(", ") || "—"],
+      ["Position", p.position || "—"],
+      ["Department", p.department || "—"],
+      ["Days paid", `${item.daysPaid} of ${item.daysInMonth}${n(item.unpaidLeaveDays) ? ` · unpaid leave ${n(item.unpaidLeaveDays)} day(s)` : ""}`],
       ["IC / passport", id.identityNo || "—"],
       ["Income tax no.", id.taxNo || "—"],
       ["EPF no.", id.epfNo || "—"],
       ["SOCSO no.", id.socsoNo || "—"],
       ["Bank", pii.bankName ? `${pii.bankName} ${mask(pii.bankAccountNo)}` : p.paymentMethod.replace("_", " ")],
-      ["Days paid", `${item.daysPaid} of ${item.daysInMonth}${n(item.unpaidLeaveDays) ? ` · unpaid leave ${n(item.unpaidLeaveDays)} day(s)` : ""}`],
     ];
     const colW = W / 2;
     info.forEach(([k, v], i) => {
@@ -360,7 +395,8 @@ export async function payslipPdf(itemId: string, opts: { revealIds: boolean }): 
       doc.fillColor(MUTED).font("Helvetica-Bold").fontSize(8).text(title.toUpperCase(), x, top, { characterSpacing: 0.5 });
       let yy = top + 14;
       for (const [label, v] of rows) {
-        doc.fillColor(INK).font("Helvetica").fontSize(9.5).text(label, x, yy, { width: width - 80 });
+        const strong = label.startsWith("Total ") || label === "Net pay";
+        doc.fillColor(INK).font(strong ? "Helvetica-Bold" : "Helvetica").fontSize(9.5).text(label, x, yy, { width: width - 80 });
         const h = doc.heightOfString(label, { width: width - 80 });
         doc.text(money(v), x + width - 80, yy, { width: 76, align: "right" });
         yy += Math.max(14, h + 3);
@@ -390,13 +426,51 @@ export async function payslipPdf(itemId: string, opts: { revealIds: boolean }): 
       ["EPF (employer)", n(item.epfEmployer)],
       ["SOCSO (employer)", n(item.socsoEmployer)],
       ["EIS (employer)", n(item.eisEmployer)],
+      ["HRD levy", n(item.hrdLevy)],
     ].filter(([, v]) => v !== 0) as [string, number][];
-    const yEr = table("Employer contributions", er, L, half, y);
-    const yY = table(`Year to date ${run.periodYear} (this employer)`, [["Taxable pay", ytd.gross], ["EPF (employee)", ytd.epf], ["PCB / MTD", ytd.pcb]], L + half + colGap, half, y);
-    y = Math.max(yEr, yY) + 16;
+    const erTotal = er.reduce((a, [, v]) => a + v, 0);
+    const yEr = table("Employer contributions this month", er.length ? [...er, ["Total employer contributions", erTotal]] : [["None this month", 0]], L, half, y);
+    y = yEr + 10;
+    doc.moveTo(L, y).lineTo(L + W, y).strokeColor(RULE).stroke();
+    y += 12;
+
+    // Year to date: every amount on the payslip, for the employee and the employer.
+    const optional = (label: string, v: number): [string, number][] => (v !== 0 ? [[label, v]] : []);
+    const ytdEmployee: [string, number][] = [
+      ["Gross pay", ytd.grossPay],
+      ...(ytd.taxablePay !== ytd.grossPay ? ([["Taxable pay", ytd.taxablePay]] as [string, number][]) : []),
+      ["EPF (employee)", ytd.epfEmployee],
+      ["SOCSO (employee)", ytd.socsoEmployee],
+      ["EIS (employee)", ytd.eisEmployee],
+      ...optional("LINDUNG 24 Jam", ytd.lindungEmployee),
+      ["PCB / MTD", ytd.pcb],
+      ...optional("Zakat", ytd.zakat),
+      ["Total deductions", ytd.totalDeductions],
+      ["Net pay", ytd.netPay],
+    ];
+    const ytdEmployer: [string, number][] = [
+      ["EPF (employer)", ytd.epfEmployer],
+      ["SOCSO (employer)", ytd.socsoEmployer],
+      ["EIS (employer)", ytd.eisEmployer],
+      ...optional("HRD levy", ytd.hrdLevy),
+      ["Total employer contributions", ytd.epfEmployer + ytd.socsoEmployer + ytd.eisEmployer + ytd.hrdLevy],
+    ];
+    doc.fillColor(INK).font("Helvetica-Bold").fontSize(10).text(`Year to date ${run.periodYear}`, L, y);
+    doc.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(`January to ${periodLabel(run.periodYear, run.periodMonth)}, with this employer`, L, y + 13);
+    y += 28;
+    const yYe = table("Employee", ytdEmployee, L, half, y);
+    const yYr = table("Employer", ytdEmployer, L + half + colGap, half, y);
+    y = Math.max(yYe, yYr) + 16;
+    if (y > doc.page.height - doc.page.margins.bottom - 40) {
+      doc.addPage();
+      y = doc.page.margins.top;
+    }
     doc.fillColor(MUTED).font("Helvetica").fontSize(7.5);
-    if (hr.payslipNote) doc.text(hr.payslipNote, L, y, { width: W });
-    doc.text(`Computer-generated payslip for ${run.runNo}. Please raise any query with HR within 14 days.`, L, doc.y + 4, { width: W });
+    if (hr.payslipNote) {
+      doc.text(hr.payslipNote, L, y, { width: W });
+      y = doc.y + 4;
+    }
+    doc.text(`Computer-generated payslip for ${run.runNo}. Please raise any query with HR within 14 days.`, L, y, { width: W });
     doc.end();
   });
   return { pdf, filename: `Payslip_${run.periodYear}-${String(run.periodMonth).padStart(2, "0")}_${p.employeeNo}.pdf` };

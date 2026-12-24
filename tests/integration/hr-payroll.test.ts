@@ -31,7 +31,7 @@ import {
   verifyRuleSet,
   voidRun,
 } from "@/lib/services/payroll/payroll";
-import { cp8dData, eaStatement, payslipPdf, runSchedule } from "@/lib/services/payroll/documents";
+import { cp8dData, eaStatement, payslipPdf, payslipYearToDate, runSchedule } from "@/lib/services/payroll/documents";
 import { listExpenses } from "@/lib/services/accounting-queries";
 import { expensesByCategory } from "@/lib/services/analytics/finance";
 import { resetDatabase } from "../helpers/db";
@@ -227,6 +227,17 @@ describe("Payroll", () => {
     const lines = await db().select().from(schema.payrollItemLines).innerJoin(schema.payrollItems, eq(schema.payrollItems.id, schema.payrollItemLines.itemId)).where(eq(schema.payrollItems.runId, octRunId));
     expect(lines.some((l) => l.payroll_item_lines.code === "BONUS")).toBe(true);
     expect(lines.some((l) => l.payroll_item_lines.source === "claim")).toBe(true);
+
+    // The payslip's year to date: September (approved) plus this October run, employee and employer.
+    const [sept] = await db().select().from(schema.payrollItems).where(and(eq(schema.payrollItems.runId, septRunId), eq(schema.payrollItems.employeeId, empA)));
+    const [oct] = await db().select().from(schema.payrollItems).where(and(eq(schema.payrollItems.runId, octRunId), eq(schema.payrollItems.employeeId, empA)));
+    const [octRun] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, octRunId));
+    const ytd = await payslipYearToDate(empA, octRun);
+    const both = (k: "grossPay" | "epfEmployee" | "socsoEmployee" | "eisEmployee" | "pcb" | "netPay" | "epfEmployer" | "socsoEmployer" | "eisEmployer" | "hrdLevy") => Number(sept[k]) + Number(oct[k]);
+    for (const k of ["grossPay", "epfEmployee", "socsoEmployee", "eisEmployee", "pcb", "netPay", "epfEmployer", "socsoEmployer", "eisEmployer", "hrdLevy"] as const) expect(ytd[k], k).toBeCloseTo(both(k), 2);
+    // September's own payslip counts September only.
+    const [septRun] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, septRunId));
+    expect((await payslipYearToDate(empA, septRun)).grossPay).toBeCloseTo(Number(sept.grossPay), 2);
   });
 
   it("documents: payslip, schedules and year-end data", async () => {
