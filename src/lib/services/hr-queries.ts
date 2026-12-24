@@ -131,6 +131,7 @@ export async function listClaims(f: { status?: string; employeeId?: string; limi
       paidVia: schema.expenseClaims.paidVia,
       payrollRunId: schema.expenseClaims.payrollRunId,
       runNo: schema.payrollRuns.runNo,
+      runStatus: schema.payrollRuns.status,
       decisionNote: schema.expenseClaims.decisionNote,
       createdBy: schema.expenseClaims.createdBy,
     })

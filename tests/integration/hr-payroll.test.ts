@@ -7,6 +7,7 @@ import {
   addHolidays,
   addLeaveAdjustment,
   addRecurringItem,
+  cancelClaim,
   createClaim,
   createEmployee,
   createLeaveRequest,
@@ -324,5 +325,55 @@ describe("Payroll", () => {
     expect(await bal("6210")).toBeCloseTo(15, 2);
     await reverseClaimPayment(approverId, c.id, "Second test reversal");
     expect(await bal("6210")).toBeCloseTo(0, 2);
+  });
+
+  it("cancels an invalid claim: reversing its payment in the same step, or taking it out of a draft run", async () => {
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Stationery and printing"));
+    const today = "2026-11-10";
+    const claimRow = async (id: string) => (await db().select().from(schema.expenseClaims).where(eq(schema.expenseClaims.id, id)))[0];
+
+    // Paid directly, then found invalid: reverse and cancel in one step. It is no longer owed and the ledger nets to nil.
+    const x = await createClaim(staffUserId, { employeeId: empA, expenseDate: "2026-11-04", categoryId: cat.id, description: "Invalid receipt", amount: 22 }, { selfService: true });
+    await decideClaim(approverId, x.id, "approved");
+    await payClaimDirect(approverId, x.id, { date: "2026-11-07", bankAccountId: bankId });
+    await expect(cancelClaim(approverId, x.id)).rejects.toThrow(/reverse the payment/);
+    await reverseClaimPayment(approverId, x.id, "Invalid", { cancel: true });
+    expect(await claimRow(x.id)).toMatchObject({ status: "cancelled", paidVia: null });
+    expect(await bal("6210")).toBeCloseTo(0, 2);
+    const due = await paymentsDue({ today, paidFrom: "2026-11-01", paidTo: "2026-11-30", payroll: true });
+    expect(due.rows.some((r) => r.reference === x.claimNo)).toBe(false);
+
+    // Approved and brought into a draft payroll run: cancelling takes it out of the run and recalculates the employee.
+    const y = await createClaim(staffUserId, { employeeId: empA, expenseDate: "2026-10-05", categoryId: cat.id, description: "Duplicate claim", amount: 30 }, { selfService: true });
+    await decideClaim(approverId, y.id, "approved");
+    const [draftRun] = await db().select().from(schema.payrollRuns).where(and(eq(schema.payrollRuns.periodMonth, 10), eq(schema.payrollRuns.status, "draft")));
+    await regenerateRun(adminId, draftRun.id);
+    expect((await claimRow(y.id)).payrollRunId).toBe(draftRun.id);
+    const item = async () => (await db().select().from(schema.payrollItems).where(and(eq(schema.payrollItems.runId, draftRun.id), eq(schema.payrollItems.employeeId, empA))))[0];
+    const before = await item();
+    const res = await cancelClaim(approverId, y.id, { reason: "Duplicate" });
+    expect(res.fromRun).toBe(draftRun.runNo);
+    expect(await claimRow(y.id)).toMatchObject({ status: "cancelled", payrollRunId: null });
+    const after = await item();
+    expect(Number(after.reimbursements)).toBeCloseTo(Number(before.reimbursements) - 30, 2);
+    expect(Number(after.netPay)).toBeCloseTo(Number(before.netPay) - 30, 2);
+    const lines = await db().select().from(schema.payrollItemLines).where(eq(schema.payrollItemLines.itemId, after.id));
+    expect(lines.some((l) => l.sourceId === y.id)).toBe(false);
+    const [runAfter] = await db().select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, draftRun.id));
+    const items = await db().select().from(schema.payrollItems).where(eq(schema.payrollItems.runId, draftRun.id));
+    expect(Number(runAfter.totalNet)).toBeCloseTo(items.reduce((a, i) => a + Number(i.netPay), 0), 2);
+    // Taking a claim out changes the run, so whoever did it cannot also approve the run.
+    await expect(approveRun(approverId, draftRun.id)).rejects.toThrow(/You prepared this payroll run/);
+    expect((await paymentsDue({ today, paidFrom: "2026-11-01", paidTo: "2026-11-30", payroll: true })).rows.some((r) => r.reference === y.claimNo)).toBe(false);
+
+    // A claim in an approved or paid run is paid with that run: it cannot be cancelled, only corrected later.
+    const z = await createClaim(staffUserId, { employeeId: empA, expenseDate: "2026-09-05", categoryId: cat.id, description: "Already in September", amount: 10 }, { selfService: true });
+    await decideClaim(approverId, z.id, "approved");
+    await db().update(schema.expenseClaims).set({ payrollRunId: septRunId }).where(eq(schema.expenseClaims.id, z.id));
+    await expect(cancelClaim(approverId, z.id)).rejects.toThrow(/which is paid.*deduction in a later run/);
+    expect((await claimRow(z.id)).status).toBe("approved");
+    // An employee may still cancel only their own submitted claim.
+    const [me] = await db().select().from(schema.employees).where(eq(schema.employees.id, empA));
+    await expect(cancelClaim(staffUserId, z.id, { ownEmployeeId: me.id })).rejects.toThrow(/cannot be cancelled/);
   });
 });

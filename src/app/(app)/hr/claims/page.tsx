@@ -105,15 +105,47 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
                           </ActionButton>
                         </span>
                       )}
-                      {(c.status === "submitted" || (c.status === "approved" && !c.payrollRunId)) && manage && (
-                        <ActionButton url={`/api/hr/claims/${c.id}`} body={{ action: "cancel" }} size="sm" variant="ghost" confirm="Cancel this claim?">
+                      {(c.status === "submitted" || (c.status === "approved" && (!c.payrollRunId || c.runStatus === "draft"))) && manage && (
+                        <ActionButton
+                          url={`/api/hr/claims/${c.id}`}
+                          body={{ action: "cancel" }}
+                          size="sm"
+                          variant="ghost"
+                          prompt={c.payrollRunId ? `Cancel ${c.claimNo}? It will be taken out of draft payroll run ${c.runNo} and that employee's pay recalculated. Reason (optional):` : `Cancel ${c.claimNo}? Reason (optional):`}
+                          promptField="reason"
+                        >
                           Cancel
                         </ActionButton>
                       )}
+                      {c.status === "approved" && c.payrollRunId && c.runStatus !== "draft" && manage && (
+                        <span className="block max-w-[220px] whitespace-normal text-[11.5px] text-mist">Paid with approved run {c.runNo}: correct it with a deduction in a later run</span>
+                      )}
                       {c.status === "paid" && c.paidVia === "direct" && payer && (
-                        <ActionButton url={`/api/hr/claims/${c.id}`} body={{ action: "reverse" }} size="sm" variant="ghost" prompt="Why is this payment being reversed?" promptField="reason">
-                          Reverse payment
-                        </ActionButton>
+                        <span className="inline-flex gap-1.5">
+                          <ActionButton
+                            url={`/api/hr/claims/${c.id}`}
+                            body={{ action: "reverse" }}
+                            size="sm"
+                            variant="ghost"
+                            prompt="Reverse this payment because it did not go through (wrong account, failed transfer)? The claim stays approved, to be paid again. Reason:"
+                            promptField="reason"
+                          >
+                            Reverse payment
+                          </ActionButton>
+                          <ActionButton
+                            url={`/api/hr/claims/${c.id}`}
+                            body={{ action: "reverse", cancel: true }}
+                            size="sm"
+                            variant="ghost"
+                            prompt="The claim is invalid: reverse the payment and cancel the claim? Reason:"
+                            promptField="reason"
+                          >
+                            Reverse &amp; cancel claim
+                          </ActionButton>
+                        </span>
+                      )}
+                      {c.status === "paid" && c.paidVia === "payroll" && manage && (
+                        <span className="block max-w-[220px] whitespace-normal text-[11.5px] text-mist">Paid with payroll: correct it with a deduction in a later run</span>
                       )}
                     </td>
                   </tr>

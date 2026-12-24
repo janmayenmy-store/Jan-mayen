@@ -622,13 +622,26 @@ export async function decideClaim(userId: string, id: string, decision: "approve
   });
 }
 
-export async function cancelClaim(userId: string, id: string, opts: { ownEmployeeId?: string } = {}) {
+/**
+ * Cancels a claim that has not been paid. An employee may cancel only their own submitted claim; HR may also cancel
+ * an approved one, taking it out of a draft payroll run if it was brought into one. A paid claim is reversed first
+ * (reverseClaimPayment with cancel), and a claim in an approved run is corrected in a later run.
+ */
+export async function cancelClaim(userId: string, id: string, opts: { ownEmployeeId?: string; reason?: string | null } = {}) {
   return db().transaction(async (tx) => {
     const [c] = await tx.select().from(schema.expenseClaims).where(eq(schema.expenseClaims.id, id)).for("update").limit(1);
     if (!c || (opts.ownEmployeeId && c.employeeId !== opts.ownEmployeeId)) throw new HrError("Claim not found");
-    if (c.status !== "submitted" && !(c.status === "approved" && !opts.ownEmployeeId && !c.payrollRunId)) throw new HrError(`A ${c.status} claim cannot be cancelled`);
-    await tx.update(schema.expenseClaims).set({ status: "cancelled" }).where(eq(schema.expenseClaims.id, id));
-    await audit({ userId, action: "hr.claim.cancel", entityType: "expense_claim", entityId: id, summary: c.claimNo }, tx);
+    if (c.status === "paid") throw new HrError(`${c.claimNo} has been paid: reverse the payment and cancel the claim in one step instead`);
+    if (c.status !== "submitted" && !(c.status === "approved" && !opts.ownEmployeeId)) throw new HrError(`A ${c.status} claim cannot be cancelled`);
+    let fromRun: string | null = null;
+    if (c.payrollRunId) {
+      const { removeClaimFromRun } = await import("./payroll/payroll");
+      fromRun = await removeClaimFromRun(tx, userId, { id: c.id, claimNo: c.claimNo, payrollRunId: c.payrollRunId });
+    }
+    await tx.update(schema.expenseClaims).set({ status: "cancelled", payrollRunId: null }).where(eq(schema.expenseClaims.id, id));
+    const why = opts.reason?.trim();
+    await audit({ userId, action: "hr.claim.cancel", entityType: "expense_claim", entityId: id, summary: `${c.claimNo}${fromRun ? ` (removed from ${fromRun})` : ""}${why ? `: ${why}` : ""}` }, tx);
+    return { fromRun };
   });
 }
 
@@ -671,8 +684,11 @@ export async function payClaimDirect(userId: string, id: string, input: { date: 
   });
 }
 
-/** Undo a direct claim payment (e.g. paid to the wrong account): reverses the journal and reopens the claim. */
-export async function reverseClaimPayment(userId: string, id: string, reason: string) {
+/**
+ * Undo a direct claim payment: reverses the journal. If the payment did not go through (wrong account, failed
+ * transfer) the claim goes back to approved, to be paid again; with `cancel` (the claim was invalid) it is cancelled.
+ */
+export async function reverseClaimPayment(userId: string, id: string, reason: string, opts: { cancel?: boolean } = {}) {
   return db().transaction(async (tx) => {
     const [c] = await tx.select().from(schema.expenseClaims).where(eq(schema.expenseClaims.id, id)).for("update").limit(1);
     if (!c || c.status !== "paid" || c.paidVia !== "direct") throw new HrError("Only claims paid directly can be reversed here");
@@ -690,8 +706,9 @@ export async function reverseClaimPayment(userId: string, id: string, reason: st
       .orderBy(desc(schema.journalEntries.createdAt))
       .limit(1);
     if (je) await reverseEntry(tx, je.id, localDate(), userId, reason);
-    await tx.update(schema.expenseClaims).set({ status: "approved", paidVia: null, paidAt: null }).where(eq(schema.expenseClaims.id, id));
+    await tx.update(schema.expenseClaims).set({ status: opts.cancel ? "cancelled" : "approved", paidVia: null, paidAt: null }).where(eq(schema.expenseClaims.id, id));
     await audit({ userId, action: "hr.claim.payment_reverse", entityType: "expense_claim", entityId: id, summary: `${c.claimNo}: ${reason}` }, tx);
+    if (opts.cancel) await audit({ userId, action: "hr.claim.cancel", entityType: "expense_claim", entityId: id, summary: `${c.claimNo} (payment reversed): ${reason}` }, tx);
   });
 }
 

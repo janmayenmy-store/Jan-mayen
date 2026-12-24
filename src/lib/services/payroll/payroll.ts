@@ -493,6 +493,32 @@ export async function removeManualLine(userId: string, runId: string, itemId: st
   });
 }
 
+/**
+ * Takes a claim out of the draft payroll run it was brought into (when the claim is cancelled): removes its
+ * reimbursement line, recalculates that employee and releases the claim. Refused once the run is approved, because
+ * the claim is then paid with that run's salaries. Counts as preparing the run, so whoever does it cannot approve it.
+ */
+export async function removeClaimFromRun(tx: Tx, userId: string, claim: { id: string; claimNo: string; payrollRunId: string }) {
+  const [run] = await tx.select().from(schema.payrollRuns).where(eq(schema.payrollRuns.id, claim.payrollRunId)).for("update").limit(1);
+  if (!run) throw new PayrollError("Payroll run not found");
+  if (run.status !== "draft") {
+    throw new PayrollError(`${claim.claimNo} is in payroll run ${run.runNo}, which is ${run.status}: it is paid with that run's salaries. Correct it with a deduction in a later run.`);
+  }
+  const lines = await tx
+    .select({ id: schema.payrollItemLines.id, itemId: schema.payrollItemLines.itemId, amount: schema.payrollItemLines.amount })
+    .from(schema.payrollItemLines)
+    .innerJoin(schema.payrollItems, eq(schema.payrollItems.id, schema.payrollItemLines.itemId))
+    .where(and(eq(schema.payrollItems.runId, run.id), eq(schema.payrollItemLines.source, "claim"), eq(schema.payrollItemLines.sourceId, claim.id)));
+  for (const l of lines) await tx.delete(schema.payrollItemLines).where(eq(schema.payrollItemLines.id, l.id));
+  for (const itemId of new Set(lines.map((l) => l.itemId))) await recalcItem(tx, run, itemId);
+  await tx.update(schema.expenseClaims).set({ payrollRunId: null }).where(eq(schema.expenseClaims.id, claim.id));
+  await audit(
+    { userId, action: "payroll.line.remove", entityType: "payroll_run", entityId: run.id, summary: `${run.runNo}: removed claim ${claim.claimNo}${lines.length ? ` RM ${lines[0].amount}` : ""} (claim cancelled)` },
+    tx,
+  );
+  return run.runNo;
+}
+
 export const ITEM_PATCH_SCHEMA = z.object({
   pcbOverride: z.number().min(0).max(1_000_000).nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
