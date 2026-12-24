@@ -12,6 +12,8 @@ const schema = z.object({
   /** Public base URL of the ERP, used for webhook callback URLs and links in emails. */
   APP_URL: z.string().url().default("http://localhost:3000"),
   SESSION_TTL_HOURS: z.coerce.number().int().positive().default(12),
+  /** Reverse proxies in front of the app that append to X-Forwarded-For (1 for the bundled Caddy). See docs/operations/security.md. */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   SHOPIFY_API_VERSION: z.string().default("2026-10"),
   BUSINESS_TIMEZONE: z.string().default("Asia/Kuala_Lumpur"),
   DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),

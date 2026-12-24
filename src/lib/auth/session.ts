@@ -1,4 +1,5 @@
 import "server-only";
+import { clientIpFrom } from "./client-ip";
 import { and, eq, gt, ne } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -30,9 +31,8 @@ export type SessionUser = {
 
 export async function clientInfo() {
   const h = await headers();
-  const fwd = h.get("x-forwarded-for");
   return {
-    ip: (fwd ? fwd.split(",")[0].trim() : h.get("x-real-ip")) ?? null,
+    ip: clientIpFrom(h.get("x-forwarded-for"), h.get("x-real-ip"), env().TRUSTED_PROXY_HOPS),
     userAgent: h.get("user-agent")?.slice(0, 400) ?? null,
   };
 }
