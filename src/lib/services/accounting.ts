@@ -157,8 +157,12 @@ export async function voidExpenseTx(tx: Tx, id: string, userId: string, reason: 
       .where(and(eq(schema.journalEntries.sourceType, "expense"), eq(schema.journalEntries.sourceId, exp.id), eq(schema.journalEntries.sourceEvent, "main")))
       .limit(1);
     if (exp.supplierInvoiceId) {
-      const [inv] = await tx.select({ status: schema.supplierInvoices.status, paid: schema.supplierInvoices.amountPaidMyr, no: schema.supplierInvoices.internalNo }).from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, exp.supplierInvoiceId)).limit(1);
-      if (inv && toSen(inv.paid) > 0) throw new AccountingError(`Supplier invoice ${inv.no} for this expense has payments allocated; it cannot be voided`);
+      const [inv] = await tx
+        .select({ status: schema.supplierInvoices.status, paid: schema.supplierInvoices.amountPaidMyr, withheld: schema.supplierInvoices.withheldMyr, no: schema.supplierInvoices.internalNo })
+        .from(schema.supplierInvoices)
+        .where(eq(schema.supplierInvoices.id, exp.supplierInvoiceId))
+        .limit(1);
+      if (inv && toSen(inv.paid) - toSen(inv.withheld) > 0) throw new AccountingError(`Supplier invoice ${inv.no} for this expense has payments allocated; it cannot be voided`);
       if (inv && inv.status !== "void") await voidSupplierInvoiceTx(tx, exp.supplierInvoiceId, userId, reason || `Expense ${exp.expenseNo} voided`);
     }
     // Expenses recorded before supplier bills became supplier invoices carry their own entry.

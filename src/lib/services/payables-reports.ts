@@ -51,7 +51,7 @@ export async function payablesAgeing(asOf: string) {
     db().execute(sql`
       WITH inv AS (
         SELECT i.id, i.internal_no, i.supplier_invoice_no, i.supplier_id, to_char(i.invoice_date, 'YYYY-MM-DD') AS invoice_date,
-               to_char(i.due_date, 'YYYY-MM-DD') AS due_date, i.total_myr,
+               to_char(i.due_date, 'YYYY-MM-DD') AS due_date, i.total_myr, i.withheld_myr,
                ${postedOn("supplier_invoice", sql`i.id`)} AS posted_on, ${voidedOn("supplier_invoice", sql`i.id`)} AS voided_on
         FROM supplier_invoices i WHERE i.status <> 'draft'
       ),
@@ -67,11 +67,11 @@ export async function payablesAgeing(asOf: string) {
         WHERE ca.supplier_invoice_id IS NOT NULL AND ca.applied_date <= ${asOf} AND (cn.status <> 'void' OR ${voidedOn("supplier_credit_note", sql`cn.id`)} > ${asOf})
         GROUP BY ca.supplier_invoice_id
       )
-      SELECT inv.*, s.name AS supplier, inv.total_myr - COALESCE(paid.amt, 0) - COALESCE(credited.amt, 0) AS outstanding
+      SELECT inv.*, s.name AS supplier, inv.total_myr - inv.withheld_myr - COALESCE(paid.amt, 0) - COALESCE(credited.amt, 0) AS outstanding
       FROM inv JOIN suppliers s ON s.id = inv.supplier_id
       LEFT JOIN paid ON paid.id = inv.id LEFT JOIN credited ON credited.id = inv.id
       WHERE inv.posted_on <= ${asOf} AND (inv.voided_on IS NULL OR inv.voided_on > ${asOf})
-        AND ABS(inv.total_myr - COALESCE(paid.amt, 0) - COALESCE(credited.amt, 0)) >= 0.005
+        AND ABS(inv.total_myr - inv.withheld_myr - COALESCE(paid.amt, 0) - COALESCE(credited.amt, 0)) >= 0.005
       ORDER BY s.name, inv.due_date, inv.internal_no`),
     db().execute(sql`
       SELECT p.id, p.payment_no, p.supplier_id, s.name AS supplier, to_char(p.payment_date, 'YYYY-MM-DD') AS d, p.reference,

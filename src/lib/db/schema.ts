@@ -308,6 +308,8 @@ export const suppliers = pgTable(
      * service provider (classification 035). Null: the supplier issues its own e-Invoice.
      */
     selfBilledClassification: text("self_billed_classification"),
+    /** Withholding tax code usually due on this supplier's invoices (suggested on each new invoice). */
+    withholdingCodeId: uuid("withholding_code_id"),
     bankName: text("bank_name"),
     bankAccountName: text("bank_account_name"),
     bankAccountNo: text("bank_account_no"),
@@ -753,7 +755,13 @@ export const supplierInvoices = pgTable(
     taxAmount: money("tax_amount").notNull().default("0"),
     total: money("total").notNull(),
     totalMyr: money("total_myr").notNull(),
+    /**
+     * Ringgit settled: payments, credit notes and withholding tax. Withholding tax is settled when the invoice is
+     * posted (the amount is credited to the supplier), so amountPaidMyr includes withheldMyr.
+     */
     amountPaidMyr: money("amount_paid_myr").notNull().default("0"),
+    /** Withholding tax deducted from what the supplier is paid, owed to LHDN instead (account 2390). */
+    withheldMyr: money("withheld_myr").notNull().default("0"),
     status: text("status").$type<"draft" | "posted" | "partially_paid" | "paid" | "void">().notNull().default("draft"),
     /** LHDN UUID of the e-Invoice the supplier issued for this invoice, when there is one. */
     supplierEinvoiceUuid: text("supplier_einvoice_uuid"),
@@ -1460,6 +1468,85 @@ export const einvoiceAttempts = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("einvoice_attempts_doc_idx").on(t.documentId)],
+);
+
+/* ───────────────────────────── Withholding tax ───────────────────────────── */
+
+/** What the rate applies to: the whole amount, or only the part for services performed in Malaysia. */
+export type WithholdingBase = "gross" | "services_in_malaysia";
+
+/**
+ * Withholding tax codes, each with its rate, the section of the Income Tax Act 1967 it comes from, the form it is
+ * remitted on, and where the rate was confirmed. Nothing is assumed: the user enters or confirms each code.
+ */
+export const withholdingTaxCodes = pgTable("withholding_tax_codes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  code: text("code").notNull().unique(),
+  label: text("label").notNull(),
+  section: text("section").notNull(),
+  ratePct: numeric("rate_pct", { precision: 6, scale: 3 }).notNull(),
+  base: text("base").$type<WithholdingBase>().notNull().default("gross"),
+  form: text("form").notNull(),
+  source: text("source").notNull(),
+  active: boolean("active").notNull().default(true),
+  confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const withholdingRemittances = pgTable("withholding_remittances", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  remittanceNo: text("remittance_no").notNull().unique(),
+  form: text("form").notNull(),
+  paymentDate: date("payment_date").notNull(),
+  bankAccountId: uuid("bank_account_id")
+    .notNull()
+    .references(() => bankAccounts.id),
+  amountMyr: money("amount_myr").notNull(),
+  /** LHDN's receipt or e-WHT reference. */
+  reference: text("reference"),
+  note: text("note"),
+  status: text("status").$type<"posted" | "void">().notNull().default("posted"),
+  voidedAt: timestamp("voided_at", { withTimezone: true }),
+  voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "set null" }),
+  voidReason: text("void_reason"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Withholding tax on one supplier invoice. The code's rate and form are copied when the line is entered, so a
+ * later change to the code does not alter it. Once the invoice is posted the line is fixed (a database trigger),
+ * apart from the remittance that pays it.
+ */
+export const supplierInvoiceWithholdings = pgTable(
+  "supplier_invoice_withholdings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    supplierInvoiceId: uuid("supplier_invoice_id")
+      .notNull()
+      .references(() => supplierInvoices.id, { onDelete: "cascade" }),
+    codeId: uuid("code_id")
+      .notNull()
+      .references(() => withholdingTaxCodes.id),
+    code: text("code").notNull(),
+    section: text("section").notNull(),
+    form: text("form").notNull(),
+    /** Ringgit the rate applies to. */
+    baseMyr: money("base_myr").notNull(),
+    ratePct: numeric("rate_pct", { precision: 6, scale: 3 }).notNull(),
+    amountMyr: money("amount_myr").notNull(),
+    /** Why the rate differs from the code's, e.g. a double tax agreement and the certificate of residence held. */
+    rateNote: text("rate_note"),
+    /** The date the amount was credited to the supplier (the invoice date, set on posting). */
+    creditedOn: date("credited_on"),
+    /** LHDN's deadline: one month after paying or crediting. */
+    dueOn: date("due_on"),
+    remittanceId: uuid("remittance_id").references(() => withholdingRemittances.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("supplier_invoice_withholdings_inv_idx").on(t.supplierInvoiceId), index("supplier_invoice_withholdings_rem_idx").on(t.remittanceId)],
 );
 
 /* ───────────────────────────── Fixed assets ───────────────────────────── */

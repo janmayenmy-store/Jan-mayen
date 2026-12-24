@@ -38,6 +38,13 @@ export const CHART_OF_ACCOUNTS: AccountSeed[] = [
   { code: "2360", name: "Zakat Payable", type: "liability", subtype: "statutory_payable" },
   { code: "2370", name: "HRD Corp Levy Payable", type: "liability", subtype: "statutory_payable" },
   { code: "2380", name: "Other Payroll Deductions Payable", type: "liability", subtype: "accrual" },
+  {
+    code: "2390",
+    name: "Withholding Tax Payable",
+    type: "liability",
+    subtype: "statutory_payable",
+    description: "Tax withheld from payments to suppliers (Income Tax Act 1967, sections 107A, 109, 109B and others), owed to LHDN within one month of paying or crediting.",
+  },
   { code: "2500", name: "Partner / Director Loans", type: "liability", subtype: "loan", cashFlowCategory: "financing" },
   // Equity
   { code: "3000", name: "Partners' Capital", type: "equity", subtype: "capital", cashFlowCategory: "financing" },
@@ -94,6 +101,7 @@ export const ACC = {
   payable: "2000",
   grni: "2100",
   sstPayable: "2200",
+  withholdingPayable: "2390",
   customerCredits: "2400",
   openingEquity: "3900",
   retainedEarnings: "3200",

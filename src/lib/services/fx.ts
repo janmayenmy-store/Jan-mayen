@@ -180,7 +180,7 @@ type OpenItem = Omit<RevaluationLine, "closingRate" | "rateDate" | "revaluedSen"
 async function openForeignItems(tx: DbOrTx, periodEnd: string): Promise<OpenItem[]> {
   const invoices = await tx.execute<{ id: string; supplier_id: string; supplier: string; doc: string; currency: string; rate: string; total: string; total_myr: string; settled: string }>(sql`
     SELECT i.id, i.supplier_id, s.name AS supplier, i.supplier_invoice_no || ' (' || i.internal_no || ')' AS doc, i.currency, i.exchange_rate::text AS rate, i.total::text, i.total_myr::text,
-           (COALESCE((SELECT SUM(a.amount_myr + a.fx_difference_myr) FROM supplier_payment_allocations a JOIN supplier_payments p ON p.id = a.payment_id
+           (i.withheld_myr + COALESCE((SELECT SUM(a.amount_myr + a.fx_difference_myr) FROM supplier_payment_allocations a JOIN supplier_payments p ON p.id = a.payment_id
                       WHERE a.supplier_invoice_id = i.id AND p.status = 'posted' AND p.payment_date <= ${periodEnd}), 0)
           + COALESCE((SELECT SUM(c.amount_myr) FROM supplier_credit_applications c WHERE c.supplier_invoice_id = i.id AND c.kind = 'invoice' AND c.applied_date <= ${periodEnd}), 0))::text AS settled
     FROM supplier_invoices i JOIN suppliers s ON s.id = i.supplier_id

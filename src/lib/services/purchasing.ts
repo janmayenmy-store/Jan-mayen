@@ -29,6 +29,7 @@ import { addLayer, expectShopifyChange, recordMovement, setVariantAvgCost, total
 import { pushPending } from "./inventory-ops";
 import { postEntry, reverseEntry } from "./ledger";
 import { PREPARING_ACTIONS, preparedBy } from "./segregation";
+import { postInvoiceWithholdingTx, voidInvoiceWithholdingTx } from "./withholding-tax";
 
 export class PurchasingError extends DomainError {}
 
@@ -573,8 +574,13 @@ export async function postSupplierInvoiceTx(tx: Tx, id: string, userId: string) 
       ],
       userId,
     });
-    await tx.update(schema.supplierInvoices).set({ status: "posted", updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
-    await audit({ userId, action: "purchasing.invoice.post", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo} RM ${inv.totalMyr}` }, tx);
+    // Withholding tax is deducted when the amount is credited to the supplier, i.e. now.
+    const withheldSen = await postInvoiceWithholdingTx(tx, inv, userId);
+    await tx
+      .update(schema.supplierInvoices)
+      .set({ status: "posted", amountPaidMyr: fromSen(withheldSen), withheldMyr: fromSen(withheldSen), updatedAt: new Date() })
+      .where(eq(schema.supplierInvoices.id, id));
+    await audit({ userId, action: "purchasing.invoice.post", entityType: "supplier_invoice", entityId: id, summary: `${inv.internalNo} RM ${inv.totalMyr}${withheldSen ? ` (RM ${fromSen(withheldSen)} withholding tax)` : ""}` }, tx);
   }
 }
 
@@ -603,7 +609,7 @@ export async function voidSupplierInvoiceTx(tx: Tx, id: string, userId: string, 
   {
     const [inv] = await tx.select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, id)).for("update").limit(1);
     if (!inv) throw new PurchasingError("Supplier invoice not found");
-    if (toSen(inv.amountPaidMyr) > 0) throw new PurchasingError("This invoice has payments allocated; it cannot be voided");
+    if (toSen(inv.amountPaidMyr) - toSen(inv.withheldMyr) > 0) throw new PurchasingError("This invoice has payments allocated; it cannot be voided");
     if (inv.status === "void") throw new PurchasingError("Already void");
     const [asset] = await tx
       .select({ assetNo: schema.fixedAssets.assetNo })
@@ -619,6 +625,7 @@ export async function voidSupplierInvoiceTx(tx: Tx, id: string, userId: string, 
         .where(and(eq(schema.journalEntries.sourceType, "supplier_invoice"), eq(schema.journalEntries.sourceId, inv.id), eq(schema.journalEntries.sourceEvent, "main")))
         .limit(1);
       if (je) await reverseEntry(tx, je.id, localDate(), userId, reason || "Supplier invoice voided");
+      await voidInvoiceWithholdingTx(tx, inv, userId, localDate(), reason || "Supplier invoice voided");
     }
     await tx.update(schema.supplierInvoices).set({ status: "void", note: [inv.note, `Void: ${reason}`].filter(Boolean).join(" · "), updatedAt: new Date() }).where(eq(schema.supplierInvoices.id, id));
     // A draft waiting for approval to post has nothing left to approve.
@@ -814,7 +821,7 @@ export async function voidSupplierPaymentTx(tx: Tx, userId: string, paymentId: s
       const paidSen = toSen(inv.amountPaidMyr) - toSen(a.amountMyr) - toSen(a.fxDifferenceMyr);
       await tx
         .update(schema.supplierInvoices)
-        .set({ amountPaidMyr: fromSen(paidSen), status: paidSen <= 0 ? "posted" : paidSen >= toSen(inv.totalMyr) ? "paid" : "partially_paid", updatedAt: new Date() })
+        .set({ amountPaidMyr: fromSen(paidSen), status: paidSen <= toSen(inv.withheldMyr) ? "posted" : paidSen >= toSen(inv.totalMyr) ? "paid" : "partially_paid", updatedAt: new Date() })
         .where(eq(schema.supplierInvoices.id, inv.id));
     }
     const today = localDate();
