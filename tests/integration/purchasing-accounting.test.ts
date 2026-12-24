@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { paymentsDue } from "@/lib/services/payments-due";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, db, schema } from "@/lib/db";
 import { accountBalances } from "@/lib/services/ledger";
@@ -157,6 +158,14 @@ describe("Purchase to pay", () => {
     expect(await bal("1010")).toBe(-1500);
     const [perf] = await supplierPerformance(supplierId);
     expect(perf).toMatchObject({ spend: 1500, fillRate: 1, onTimeRate: 1, avgLeadDays: 7 });
+
+    // Payments due: the freight invoice is still to pay, the goods invoice shows as paid, and the list agrees with 2000.
+    const due = await paymentsDue({ today: "2026-12-24", paidFrom: "2026-12-01", paidTo: "2026-12-31", payroll: false });
+    expect(due.rows.find((r) => r.key === `inv:${freight.id}`)).toMatchObject({ status: "unpaid", type: "supplier", amount: 225 });
+    expect(due.rows.some((r) => r.key === `inv:${inv.id}`)).toBe(false);
+    expect(due.rows.find((r) => r.type === "supplier" && r.status === "paid")).toMatchObject({ amount: 1500, paidOn: "2026-12-20", paidReference: "IBG 123" });
+    expect(due.checks.find((c) => c.account === "2000")).toMatchObject({ list: 225, ledger: 225, difference: 0 });
+    expect(due.totals.unpaid).toBe(225);
   });
 
   it("stock adjustments post shrinkage at average cost", async () => {

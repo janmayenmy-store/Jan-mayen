@@ -31,6 +31,7 @@ import {
   verifyRuleSet,
   voidRun,
 } from "@/lib/services/payroll/payroll";
+import { paymentsDue } from "@/lib/services/payments-due";
 import { cp8dData, eaStatement, payslipPdf, payslipYearToDate, runSchedule } from "@/lib/services/payroll/documents";
 import { listExpenses } from "@/lib/services/accounting-queries";
 import { expensesByCategory } from "@/lib/services/analytics/finance";
@@ -206,6 +207,16 @@ describe("Payroll", () => {
     ).rows;
     expect(Number(dr)).toBeCloseTo(Number(cr), 2);
     await expect(db().update(schema.payrollItems).set({ netPay: "1.00" }).where(eq(schema.payrollItems.runId, septRunId))).rejects.toThrow();
+
+    // Payments due: the approved run's net salaries and each agency's contributions, agreeing with the payables.
+    const due = await paymentsDue({ today: "2026-10-01", paidFrom: "2026-09-01", paidTo: "2026-10-31", payroll: true });
+    const sal = due.rows.find((r) => r.key === `sal:${septRunId}`)!;
+    expect(sal).toMatchObject({ status: "unpaid", type: "salaries", dueDate: run.payDate });
+    expect(sal.amount).toBeCloseTo(sum("netPay"), 2);
+    const epf = due.rows.find((r) => r.key === `remit:${septRunId}:epf`)!;
+    expect(epf).toMatchObject({ status: "unpaid", dueDate: "2026-10-15", timing: "later" });
+    expect(epf.amount).toBeCloseTo(sum("epfEmployee") + sum("epfEmployer"), 2);
+    for (const c of due.checks) expect(c.difference, c.account).toBe(0);
   });
 
   it("brings approved claims and unpaid leave into October", async () => {
@@ -261,6 +272,17 @@ describe("Payroll", () => {
     expect(await bal("2320")).toBeCloseTo(0, 2);
     await expect(recordRemittance(approverId, septRunId, { agency: "epf", date: "2026-10-10", bankAccountId: bankId })).rejects.toThrow(/already/);
     await expect(voidRun(approverId, septRunId, "test")).rejects.toThrow(/paid/);
+
+    // Paid items move to the paid list with their dates and references; the rest are overdue after the 15th.
+    const due = await paymentsDue({ today: "2026-10-20", paidFrom: "2026-09-01", paidTo: "2026-10-31", payroll: true });
+    expect(due.rows.find((r) => r.key === `sal:${septRunId}`)).toMatchObject({ status: "paid", paidOn: "2026-09-28" });
+    expect(due.rows.find((r) => r.key === `remit:${septRunId}:epf`)).toMatchObject({ status: "paid", paidOn: "2026-10-10", paidReference: "EPF-SEP" });
+    expect(due.rows.find((r) => r.key === `remit:${septRunId}:socso`)).toMatchObject({ status: "unpaid", timing: "overdue", dueDate: "2026-10-15" });
+    for (const c of due.checks) expect(c.difference, c.account).toBe(0);
+    const outside = await paymentsDue({ today: "2026-10-20", paidFrom: "2026-11-01", paidTo: "2026-11-30", payroll: true });
+    expect(outside.rows.some((r) => r.key === `sal:${septRunId}`)).toBe(false);
+    const noPayroll = await paymentsDue({ today: "2026-10-20", paidFrom: "2026-09-01", paidTo: "2026-10-31", payroll: false });
+    expect(noPayroll.rows.some((r) => r.type === "salaries" || r.type === "statutory" || r.type === "claim")).toBe(false);
   });
 
   it("voids an approved October run and reverses its journal", async () => {
