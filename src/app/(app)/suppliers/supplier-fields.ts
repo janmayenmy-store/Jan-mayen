@@ -1,4 +1,6 @@
 import type { FormSection } from "@/components/forms/sectioned-form";
+import { codeName, ID_TYPE_LABELS, ID_TYPES } from "@/lib/einvoice/codes";
+import { SELF_BILLED_CLASSIFICATIONS } from "@/lib/services/suppliers";
 
 export const SUPPLIER_SECTIONS: FormSection[] = [
   {
@@ -30,6 +32,31 @@ export const SUPPLIER_SECTIONS: FormSection[] = [
       { name: "businessRegNo", label: "SSM registration no." },
       { name: "taxId", label: "Tax identification no. (TIN)" },
       { name: "sstNo", label: "SST registration no." },
+    ],
+  },
+  {
+    title: "e-Invoice",
+    description:
+      "Only for a supplier that does not issue e-Invoices to you, such as a foreign service provider or an agent: JAN MAYEN then issues a self-billed e-Invoice for each of its invoices. Leave blank for suppliers that issue their own. A foreign supplier without a Malaysian TIN is shown with the general TIN EI00000000030. Stored encrypted.",
+    fields: [
+      {
+        name: "selfBilledClassification",
+        label: "Self-billing",
+        type: "select",
+        span: 2,
+        options: [{ value: "", label: "Not self-billed: the supplier issues its own e-Invoice" }, ...SELF_BILLED_CLASSIFICATIONS.map((c) => ({ value: c, label: `${c} ${codeName("classifications", c)}` }))],
+      },
+      { name: "einvoiceProfile.name", label: "Registered name", hint: "If different from the supplier name" },
+      { name: "einvoiceProfile.idType", label: "ID type", type: "select", options: ID_TYPES.map((t) => ({ value: t, label: ID_TYPE_LABELS[t] })) },
+      { name: "einvoiceProfile.idNumber", label: "ID number", hint: "SSM no. is taken from above when ID type is BRN" },
+      { name: "einvoiceProfile.msicCode", label: "MSIC code", hint: "00000 for a foreign supplier" },
+      { name: "einvoiceProfile.businessActivity", label: "Business activity", span: 2 },
+      { name: "einvoiceProfile.address.line0", label: "Address line 1", hint: "Taken from the address above when blank" },
+      { name: "einvoiceProfile.address.line1", label: "Address line 2" },
+      { name: "einvoiceProfile.address.city", label: "City" },
+      { name: "einvoiceProfile.address.postcode", label: "Postcode" },
+      { name: "einvoiceProfile.address.state", label: "State", hint: "Malaysian state name, or the foreign state" },
+      { name: "einvoiceProfile.address.country", label: "Country (3-letter)", placeholder: "e.g. SGP", hint: "Taken from the 2-letter country when blank" },
     ],
   },
   {

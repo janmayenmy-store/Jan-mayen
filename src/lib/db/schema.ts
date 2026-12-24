@@ -301,6 +301,13 @@ export const suppliers = pgTable(
     taxId: text("tax_id"), // LHDN TIN
     businessRegNo: text("business_reg_no"), // SSM BRN
     sstNo: text("sst_no"),
+    /** e-Invoice party details beyond the fields above (ID type, structured address, MSIC): src/lib/einvoice/parties.ts. */
+    einvoiceProfile: jsonb("einvoice_profile"),
+    /**
+     * Set when JAN MAYEN must issue a self-billed e-Invoice for this supplier's invoices, e.g. a foreign
+     * service provider (classification 035). Null: the supplier issues its own e-Invoice.
+     */
+    selfBilledClassification: text("self_billed_classification"),
     bankName: text("bank_name"),
     bankAccountName: text("bank_account_name"),
     bankAccountNo: text("bank_account_no"),
@@ -748,6 +755,10 @@ export const supplierInvoices = pgTable(
     totalMyr: money("total_myr").notNull(),
     amountPaidMyr: money("amount_paid_myr").notNull().default("0"),
     status: text("status").$type<"draft" | "posted" | "partially_paid" | "paid" | "void">().notNull().default("draft"),
+    /** LHDN UUID of the e-Invoice the supplier issued for this invoice, when there is one. */
+    supplierEinvoiceUuid: text("supplier_einvoice_uuid"),
+    /** Customs Form No. 1 / 9 reference for imported goods, carried onto a self-billed e-Invoice. */
+    customsFormRef: text("customs_form_ref"),
     note: text("note"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -961,6 +972,8 @@ export const customers = pgTable(
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     accountState: text("account_state"),
     taxId: text("tax_id"), // buyer TIN for LHDN e-Invoice where provided
+    /** Details the buyer gave for an individual e-Invoice (ID number, address, phone): src/lib/einvoice/parties.ts. */
+    einvoiceProfile: jsonb("einvoice_profile"),
     note: text("note"),
     createdAtSource: ts("created_at_source"),
     updatedAtSource: ts("updated_at_source"),
@@ -1353,23 +1366,100 @@ export const gatewayFeeRules = pgTable("gateway_fee_rules", {
   note: text("note"),
 });
 
-/** LHDN e-Invoice documents prepared by the ERP (submission requires MyInvois onboarding; see docs). */
+export type EinvoiceStatus = "draft" | "ready" | "submitted" | "valid" | "invalid" | "cancelled" | "rejection_requested";
+export type EinvoiceSourceType = "month" | "refund_month" | "order" | "refund" | "supplier_invoice" | "supplier_credit_note";
+
+/**
+ * LHDN e-Invoice documents. payload is the ERP's model (src/lib/einvoice/model.ts); submitted_document is the
+ * exact UBL JSON sent to MyInvois, kept as text so its hash can be checked. Once a document is submitted its
+ * content cannot change (trigger jm_guard_einvoice): an invalid one is corrected and submitted again, and
+ * each attempt is kept in einvoice_attempts.
+ */
 export const einvoiceDocuments = pgTable(
   "einvoice_documents",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    documentType: text("document_type").$type<"invoice" | "consolidated_invoice" | "credit_note" | "self_billed">().notNull(),
-    sourceType: text("source_type").notNull(),
+    documentType: text("document_type")
+      .$type<"invoice" | "credit_note" | "debit_note" | "refund_note" | "self_billed_invoice" | "self_billed_credit_note" | "self_billed_debit_note" | "self_billed_refund_note">()
+      .notNull(),
+    isConsolidated: boolean("is_consolidated").notNull().default(false),
+    sourceType: text("source_type").$type<EinvoiceSourceType>().notNull(),
     sourceId: text("source_id"),
+    codeNumber: text("code_number"),
     periodStart: date("period_start"),
     periodEnd: date("period_end"),
     payload: jsonb("payload").notNull(),
-    status: text("status").$type<"draft" | "ready" | "submitted" | "validated" | "rejected">().notNull().default("draft"),
+    /** Local validation result: [{ level, field, message }]. */
+    issues: jsonb("issues").notNull().default([]),
+    currency: text("currency").notNull().default("MYR"),
+    totalPayable: money("total_payable"),
+    status: text("status").$type<EinvoiceStatus>().notNull().default("draft"),
+    /** The note's first original e-Invoice, when that e-Invoice is in the ERP. */
+    originalDocumentId: uuid("original_document_id"),
+    environment: text("environment").$type<"sandbox" | "production">(),
+    submittedDocument: text("submitted_document"),
+    documentHash: text("document_hash"),
+    issuedAt: ts("issued_at"),
+    submittedAt: ts("submitted_at"),
+    submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
+    submissionUid: text("submission_uid"),
     externalUuid: text("external_uuid"),
+    longId: text("long_id"),
+    validatedAt: ts("validated_at"),
+    cancelledAt: ts("cancelled_at"),
+    statusReason: text("status_reason"),
     error: text("error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("einvoice_source_uq").on(t.documentType, t.sourceType, t.sourceId)],
+  (t) => [
+    uniqueIndex("einvoice_source_uq").on(t.documentType, t.sourceType, t.sourceId),
+    uniqueIndex("einvoice_code_number_uq").on(t.codeNumber),
+    index("einvoice_status_idx").on(t.status),
+    index("einvoice_external_uuid_idx").on(t.externalUuid),
+  ],
+);
+
+/** One call to MyInvois "Submit Documents" (up to 100 documents). */
+export const einvoiceSubmissions = pgTable(
+  "einvoice_submissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    environment: text("environment").$type<"sandbox" | "production">().notNull(),
+    submissionUid: text("submission_uid"),
+    status: text("status").$type<"sending" | "in_progress" | "valid" | "partially_valid" | "invalid" | "failed">().notNull().default("sending"),
+    documentCount: integer("document_count").notNull(),
+    response: jsonb("response"),
+    error: text("error"),
+    submittedBy: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
+    submittedAt: createdAt(),
+    lastCheckedAt: ts("last_checked_at"),
+  },
+  (t) => [uniqueIndex("einvoice_submissions_uid_uq").on(t.submissionUid)],
+);
+
+/** Every submission of every document, including rejected ones, as evidence of what was sent and what LHDN said. */
+export const einvoiceAttempts = pgTable(
+  "einvoice_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => einvoiceDocuments.id),
+    submissionId: uuid("submission_id")
+      .notNull()
+      .references(() => einvoiceSubmissions.id),
+    environment: text("environment").$type<"sandbox" | "production">().notNull(),
+    codeNumber: text("code_number").notNull(),
+    documentHash: text("document_hash").notNull(),
+    externalUuid: text("external_uuid"),
+    status: text("status").$type<"rejected" | "submitted" | "valid" | "invalid" | "cancelled">().notNull(),
+    errors: jsonb("errors"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("einvoice_attempts_doc_idx").on(t.documentId)],
 );
 
 /* ───────────────────────────── Fixed assets ───────────────────────────── */

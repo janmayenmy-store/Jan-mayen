@@ -134,6 +134,13 @@
       "when": 1797774378090,
       "tag": "0018_tax_computation",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798078370913,
+      "tag": "0019_einvoice_myinvois",
+      "breakpoints": true
     }
   ]
 }

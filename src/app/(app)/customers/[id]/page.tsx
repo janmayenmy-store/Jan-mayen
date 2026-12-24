@@ -10,6 +10,10 @@ import { formatMYR, formatNumber } from "@/lib/money";
 import { financialTone, fulfilmentTone, label } from "@/lib/status";
 import { SEGMENT_RULES } from "@/lib/services/crm";
 import { customerDetail } from "@/lib/services/customers";
+import { customerEinvoiceDetails } from "@/lib/services/einvoices";
+import { SectionedForm } from "@/components/forms/sectioned-form";
+import { ID_TYPE_LABELS, ID_TYPES } from "@/lib/einvoice/codes";
+import { flattenProfile } from "@/lib/einvoice/profile-store";
 import { segmentTone } from "../tones";
 
 export const metadata = { title: "Customer" };
@@ -22,6 +26,10 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   const c = await customerDetail(id, pii);
   if (!c) notFound();
   const location = [c.city, c.state, c.country].filter(Boolean).join(", ");
+  // The buyer's e-Invoice details are personal data: only roles that see customer details and the accounts see them.
+  const einvoiceAccess = pii && can(user.role, "accounting.view");
+  const einvoiceEdit = einvoiceAccess && can(user.role, "accounting.manage");
+  const einv = einvoiceAccess ? await customerEinvoiceDetails(id) : null;
 
   return (
     <div className="space-y-6">
@@ -126,6 +134,50 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               {!pii && <p className="mt-3 text-[12px] text-mist">Name and contact details are hidden for your role.</p>}
             </CardBody>
           </Card>
+
+          {einv && (
+            <Card>
+              <CardHeader
+                title="e-Invoice details"
+                description="For a buyer who asks for an individual e-Invoice: their TIN and the details they gave. Orders from a customer with a TIN can get their own e-Invoice; all others go in the month's consolidated e-Invoice. Stored encrypted; Shopify is not changed."
+              />
+              <CardBody>
+                <SectionedForm
+                  url={`/api/customers/${id}/einvoice`}
+                  method="PUT"
+                  readOnly={!einvoiceEdit}
+                  submitLabel="Save e-Invoice details"
+                  initial={{ taxId: einv.taxId, ...flattenProfile(einv.profile) }}
+                  sections={[
+                    {
+                      title: "Identity",
+                      fields: [
+                        { name: "taxId", label: "TIN", hint: "e.g. IG12345678090 for an individual, C… for a company" },
+                        { name: "einvoiceProfile.name", label: "Name on e-Invoice", hint: "Blank: the Shopify name" },
+                        { name: "einvoiceProfile.idType", label: "ID type", type: "select", options: ID_TYPES.map((t) => ({ value: t, label: ID_TYPE_LABELS[t] })) },
+                        { name: "einvoiceProfile.idNumber", label: "ID number" },
+                        { name: "einvoiceProfile.sstNo", label: "SST no.", hint: "Blank if none" },
+                      ],
+                    },
+                    {
+                      title: "Contact and address",
+                      description: "Blank fields use the Shopify customer record where it has them.",
+                      fields: [
+                        { name: "einvoiceProfile.email", label: "Email" },
+                        { name: "einvoiceProfile.phone", label: "Phone" },
+                        { name: "einvoiceProfile.address.line0", label: "Address line 1" },
+                        { name: "einvoiceProfile.address.line1", label: "Address line 2" },
+                        { name: "einvoiceProfile.address.postcode", label: "Postcode" },
+                        { name: "einvoiceProfile.address.city", label: "City" },
+                        { name: "einvoiceProfile.address.state", label: "State" },
+                        { name: "einvoiceProfile.address.country", label: "Country (3-letter)", placeholder: "MYS" },
+                      ],
+                    },
+                  ]}
+                />
+              </CardBody>
+            </Card>
+          )}
 
           <Card>
             <CardHeader title="What they buy" description="Units kept after returns, counted orders only." />

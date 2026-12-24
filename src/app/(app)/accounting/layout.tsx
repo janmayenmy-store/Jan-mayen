@@ -17,7 +17,8 @@ const TABS = [
   { href: "/accounting/payables", label: "Payables" },
   { href: "/accounting/reconciliation", label: "Reconciliation" },
   { href: "/accounting/year-end", label: "Year-end" },
-  { href: "/accounting/tax", label: "SST & e-Invoice" },
+  { href: "/accounting/tax", label: "SST" },
+  { href: "/accounting/einvoices", label: "e-Invoices" },
   { href: "/accounting/accounts", label: "Chart of accounts" },
 ];
 

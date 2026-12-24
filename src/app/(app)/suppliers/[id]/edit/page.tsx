@@ -4,6 +4,7 @@ import { SectionedForm } from "@/components/forms/sectioned-form";
 import { Card, CardBody, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { db, schema } from "@/lib/db";
+import { flattenProfile, openProfile } from "@/lib/einvoice/profile-store";
 import { SUPPLIER_SECTIONS } from "../../supplier-fields";
 
 export const metadata = { title: "Edit supplier" };
@@ -19,7 +20,7 @@ export default async function EditSupplierPage({ params }: { params: Promise<{ i
       <PageHeader title={`Edit ${s.name}`} />
       <Card>
         <CardBody>
-          <SectionedForm url={`/api/suppliers/${id}`} method="PATCH" sections={SUPPLIER_SECTIONS} initial={s} submitLabel="Save changes" redirectTemplate={`/suppliers/${id}`} />
+          <SectionedForm url={`/api/suppliers/${id}`} method="PATCH" sections={SUPPLIER_SECTIONS} initial={{ ...s, einvoiceProfile: undefined, ...flattenProfile(openProfile(s.einvoiceProfile)) }} submitLabel="Save changes" redirectTemplate={`/suppliers/${id}`} />
         </CardBody>
       </Card>
     </>

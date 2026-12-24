@@ -197,7 +197,7 @@ export default async function AccountingOverviewPage({ searchParams }: { searchP
                   ),
                 },
                 { label: "Receivables", value: recv.length ? <Link href="/accounting/receivables" className="hover:underline">{recv.length} unpaid orders</Link> : "None" },
-                { label: "e-Invoice documents", value: einvoices ? <Link href="/accounting/tax" className="hover:underline">{einvoices} prepared</Link> : <Link href="/accounting/tax" className="hover:underline">None prepared</Link> },
+                { label: "e-Invoice documents", value: einvoices ? <Link href="/accounting/einvoices" className="hover:underline">{einvoices} prepared</Link> : <Link href="/accounting/einvoices" className="hover:underline">None prepared</Link> },
               ]}
             />
           </CardBody>

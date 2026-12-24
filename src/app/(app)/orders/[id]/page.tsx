@@ -9,6 +9,7 @@ import { can } from "@/lib/auth/rbac";
 import { db, schema } from "@/lib/db";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMYR, formatNumber, formatPct } from "@/lib/money";
+import { einvoicesForOrder } from "@/lib/services/einvoices";
 import { orderProfit } from "@/lib/services/orders";
 import { financialTone, fulfilmentTone, label } from "@/lib/status";
 
@@ -22,7 +23,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const fin = can(user.role, "dashboard.financials");
   const manage = can(user.role, "orders.manage");
   const warnings = ((o.raw as { warnings?: string[] } | null)?.warnings ?? []).filter((w) => typeof w === "string");
-  const [lines, refunds, txns, fulfils, customer, profit, entries] = await Promise.all([
+  const [lines, refunds, txns, fulfils, customer, profit, entries, einv] = await Promise.all([
     db().select().from(schema.orderLines).where(eq(schema.orderLines.orderId, id)).orderBy(asc(schema.orderLines.title)),
     db().select().from(schema.orderRefunds).where(eq(schema.orderRefunds.orderId, id)).orderBy(asc(schema.orderRefunds.refundedAt)),
     db().select().from(schema.orderTransactions).where(eq(schema.orderTransactions.orderId, id)).orderBy(asc(schema.orderTransactions.processedAt)),
@@ -36,6 +37,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           .where(and(eq(schema.journalEntries.sourceType, "shopify_order"), eq(schema.journalEntries.sourceId, o.shopifyId)))
           .orderBy(asc(schema.journalEntries.entryDate))
       : [],
+    can(user.role, "accounting.view") ? einvoicesForOrder(id, o.processedAt) : null,
   ]);
 
   return (
@@ -270,9 +272,17 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               title="Ledger postings"
               description="Management ledger entries created from this order"
               actions={
-                can(user.role, "accounting.manage") && !o.isExcluded ? (
+                einv?.individual.find((d) => d.kind === "invoice") ? (
+                  <Link href={`/accounting/einvoices/${einv.individual.find((d) => d.kind === "invoice")!.id}`} className="text-[12.5px] font-semibold hover:underline">
+                    e-Invoice {einv.individual.find((d) => d.kind === "invoice")!.codeNumber}
+                  </Link>
+                ) : einv?.consolidated && !["draft", "ready"].includes(einv.consolidated.status) ? (
+                  <Link href={`/accounting/einvoices/${einv.consolidated.id}`} className="text-[12.5px] font-semibold hover:underline">
+                    In consolidated e-Invoice {einv.consolidated.codeNumber}
+                  </Link>
+                ) : can(user.role, "accounting.manage") && !o.isExcluded ? (
                   <ActionButton url="/api/accounting/einvoices" body={{ type: "order", orderId: o.id }} size="sm">
-                    Prepare e-Invoice
+                    Prepare individual e-Invoice
                   </ActionButton>
                 ) : undefined
               }

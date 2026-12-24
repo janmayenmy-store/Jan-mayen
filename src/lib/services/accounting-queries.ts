@@ -365,31 +365,3 @@ export async function unreconciledLedgerLines(bankAccountId: string, limit = 100
   return data.map((r) => ({ id: r.id as string, journalId: r.journal_id as string, entryNo: r.entry_no as string, date: r.entry_date as string, description: r.description as string, amount: n(r.amount) }));
 }
 
-/* ───────────── e-Invoice ───────────── */
-
-export async function listEinvoices(limit = 100) {
-  const data = await rows(sql`
-    SELECT d.id, d.document_type, d.source_type, d.source_id, d.period_start, d.period_end, d.status, d.error, d.created_at,
-           d.payload -> 'totals' AS totals, jsonb_array_length(COALESCE(d.payload -> 'lines', '[]'::jsonb)) AS line_count,
-           (SELECT o.order_number FROM orders o WHERE d.source_type = 'order' AND o.id::text = d.source_id) AS order_number
-    FROM einvoice_documents d ORDER BY d.created_at DESC LIMIT ${limit}
-  `);
-  return data.map((r) => {
-    const totals = (r.totals as { totalExcludingTax?: number; totalTax?: number } | null) ?? {};
-    return {
-      id: r.id as string,
-      documentType: r.document_type as string,
-      sourceType: r.source_type as string,
-      sourceId: (r.source_id as string | null) ?? null,
-      orderNumber: (r.order_number as string | null) ?? null,
-      periodStart: (r.period_start as string | null) ?? null,
-      periodEnd: (r.period_end as string | null) ?? null,
-      status: r.status as string,
-      error: (r.error as string | null) ?? null,
-      createdAt: new Date(r.created_at as string),
-      lines: n(r.line_count),
-      totalExcludingTax: n(totals.totalExcludingTax),
-      totalTax: n(totals.totalTax),
-    };
-  });
-}

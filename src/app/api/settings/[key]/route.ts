@@ -40,6 +40,7 @@ function coerceLike(before: Record<string, unknown>, body: Record<string, unknow
     if (!(k in before)) continue;
     const prev = before[k];
     if (v === null || v === undefined) out[k] = typeof prev === "string" ? "" : Array.isArray(prev) ? [] : prev;
+    else if (prev && typeof prev === "object" && !Array.isArray(prev) && typeof v === "object" && !Array.isArray(v)) out[k] = { ...prev, ...coerceLike(prev as Record<string, unknown>, v as Record<string, unknown>) };
     else if (typeof prev === "number" && typeof v === "string") out[k] = Number(v);
     else if (Array.isArray(prev) && Array.isArray(v) && typeof prev[0] === "number") out[k] = v.map(Number);
     else out[k] = v;

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { ArrowLeft, Pencil } from "lucide-react";
 import { ActionButton } from "@/components/forms/action-button";
+import { codeName } from "@/lib/einvoice/codes";
 import { Badge, Card, CardBody, CardHeader, DefinitionList, EmptyState, LinkButton, Stat, Table } from "@/components/ui";
 import { requireUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/rbac";
@@ -100,6 +101,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
                 { label: "SSM registration", value: s.businessRegNo },
                 { label: "TIN", value: s.taxId },
                 { label: "SST no.", value: s.sstNo },
+                { label: "e-Invoice", value: s.selfBilledClassification ? `Self-billed by JAN MAYEN (${s.selfBilledClassification} ${codeName("classifications", s.selfBilledClassification) ?? ""})` : "Issues its own" },
                 ...(finance || manage ? [{ label: "Bank", value: s.bankName }, { label: "Account name", value: s.bankAccountName }, { label: "Account no.", value: s.bankAccountNo }] : []),
               ]}
             />

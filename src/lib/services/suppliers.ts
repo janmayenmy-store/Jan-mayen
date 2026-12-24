@@ -4,6 +4,11 @@ import { audit } from "@/lib/audit";
 import { db, schema } from "@/lib/db";
 import { DomainError } from "@/lib/errors";
 import { optText, reqText } from "@/lib/form-schemas";
+import { profileSchema } from "@/lib/einvoice/parties";
+import { sealProfile } from "@/lib/einvoice/profile-store";
+
+/** Classifications of a self-billed e-Invoice; null when the supplier issues its own e-Invoice. */
+export const SELF_BILLED_CLASSIFICATIONS = ["034", "035", "036", "037", "045"] as const;
 
 export class SupplierError extends DomainError {}
 
@@ -31,13 +36,29 @@ export const SUPPLIER_SCHEMA = z.object({
   bankAccountName: optText(120),
   bankAccountNo: optText(40),
   notes: optText(2000),
+  selfBilledClassification: z
+    .enum(SELF_BILLED_CLASSIFICATIONS)
+    .nullish()
+    .or(z.literal("").transform(() => null))
+    .transform((v) => v ?? null),
+  einvoiceProfile: profileSchema.optional(),
 });
+
+/** The e-Invoice details are encrypted; the audit trail records that they changed, not what they are. */
+function columns(input: z.infer<typeof SUPPLIER_SCHEMA>) {
+  const { einvoiceProfile, ...rest } = input;
+  return einvoiceProfile ? { ...rest, einvoiceProfile: sealProfile(einvoiceProfile) } : rest;
+}
+const forAudit = (input: z.infer<typeof SUPPLIER_SCHEMA>) => {
+  const { einvoiceProfile, ...rest } = input;
+  return einvoiceProfile ? { ...rest, einvoiceProfile: "[encrypted]" } : rest;
+};
 
 export async function createSupplier(userId: string, raw: unknown) {
   const input = SUPPLIER_SCHEMA.parse(raw);
   return db().transaction(async (tx) => {
-    const [s] = await tx.insert(schema.suppliers).values(input).returning({ id: schema.suppliers.id });
-    await audit({ userId, action: "supplier.create", entityType: "supplier", entityId: s.id, summary: `${input.code} ${input.name}`, after: input }, tx);
+    const [s] = await tx.insert(schema.suppliers).values(columns(input)).returning({ id: schema.suppliers.id });
+    await audit({ userId, action: "supplier.create", entityType: "supplier", entityId: s.id, summary: `${input.code} ${input.name}`, after: forAudit(input) }, tx);
     return s;
   });
 }
@@ -47,8 +68,8 @@ export async function updateSupplier(userId: string, id: string, raw: unknown) {
   return db().transaction(async (tx) => {
     const [before] = await tx.select().from(schema.suppliers).where(eq(schema.suppliers.id, id)).for("update").limit(1);
     if (!before) throw new SupplierError("Supplier not found");
-    await tx.update(schema.suppliers).set({ ...input, updatedAt: new Date() }).where(eq(schema.suppliers.id, id));
-    const changed = Object.fromEntries(Object.entries(input).filter(([k, v]) => (before as Record<string, unknown>)[k] !== v));
+    await tx.update(schema.suppliers).set({ ...columns(input), updatedAt: new Date() }).where(eq(schema.suppliers.id, id));
+    const changed = Object.fromEntries(Object.entries(forAudit(input)).filter(([k, v]) => k === "einvoiceProfile" || (before as Record<string, unknown>)[k] !== v));
     await audit({ userId, action: "supplier.update", entityType: "supplier", entityId: id, summary: `${input.code}: ${Object.keys(changed).join(", ") || "no changes"}`, after: changed }, tx);
   });
 }

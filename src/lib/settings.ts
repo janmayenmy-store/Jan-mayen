@@ -101,6 +101,31 @@ export const SETTINGS_SCHEMAS = {
     hrdCorpNo: z.string().default(""),
     payslipNote: z.string().default(""),
   }),
+  /** LHDN MyInvois e-Invoicing. Credentials are stored encrypted with the other integrations, not here. */
+  einvoice: z.object({
+    /** Where documents are submitted. Sandbox submissions are tests and can be reset; production ones cannot. */
+    environment: z.enum(["sandbox", "production"]).default("sandbox"),
+    /** 1.0 is submitted without a digital signature; 1.1 needs the company's signing certificate. */
+    documentVersion: z.enum(["1.0", "1.1"]).default("1.0"),
+    /** Classification for individual e-Invoices of Shopify orders. 022 = Others. Confirm with your tax agent. */
+    orderClassification: z.string().default("022"),
+    /** The company's registration scheme on e-Invoices (BRN for an LLP registered with SSM). */
+    supplierIdType: z.enum(["BRN", "NRIC", "PASSPORT", "ARMY"]).default("BRN"),
+    /** The company's address in the structure MyInvois requires (Settings → Company holds the one-line address for print). */
+    address: z
+      .object({
+        line0: z.string().default(""),
+        line1: z.string().default(""),
+        line2: z.string().default(""),
+        postcode: z.string().default(""),
+        city: z.string().default(""),
+        state: z.string().default(""),
+        country: z.string().default("MYS"),
+      })
+      .default({ line0: "", line1: "", line2: "", postcode: "", city: "", state: "", country: "MYS" }),
+    /** Tourism tax registration number, or NA. */
+    ttxNo: z.string().default("NA"),
+  }),
   assistant: z.object({
     enabled: z.boolean().default(true),
     model: z.string().default("claude-opus-5-5"),
