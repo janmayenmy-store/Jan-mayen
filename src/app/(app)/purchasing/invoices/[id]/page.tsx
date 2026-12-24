@@ -12,6 +12,8 @@ import { invoiceDetail } from "@/lib/services/purchasing-queries";
 import { approvalsForRecords } from "@/lib/services/approvals";
 import { ApprovalNotices } from "@/components/accounting/approval-notice";
 import { creditsOnInvoice } from "@/lib/services/supplier-credits-queries";
+import { InvoiceWithholdingForm } from "@/components/accounting/withholding-forms";
+import { invoiceWithholdings, listWithholdingCodes } from "@/lib/services/withholding-tax";
 import { invoiceTone } from "../../tones";
 
 export const metadata = { title: "Supplier invoice" };
@@ -20,7 +22,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const user = await requireUser("purchasing.view");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const [d, credits, approvals] = await Promise.all([invoiceDetail(id), creditsOnInvoice(id), approvalsForRecords([id])]);
+  const [d, credits, approvals, withholdings, whtCodes] = await Promise.all([invoiceDetail(id), creditsOnInvoice(id), approvalsForRecords([id]), invoiceWithholdings(id), listWithholdingCodes({ activeOnly: true })]);
   if (!d) notFound();
   const { inv, supplier, lines } = d;
   const manage = can(user.role, "accounting.manage");
@@ -62,7 +64,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           {manage && inv.status !== "draft" && inv.status !== "void" && (
             <LinkButton href={`/purchasing/credit-notes/new?invoice=${id}`}>Record credit note</LinkButton>
           )}
-          {manage && inv.status !== "void" && Number(inv.amountPaidMyr) === 0 && !(waiting && inv.status !== "draft") && (
+          {manage && inv.status !== "void" && Number(inv.amountPaidMyr) - Number(inv.withheldMyr) === 0 && !withholdings.some((w) => w.remittanceNo) && !(waiting && inv.status !== "draft") && (
             <ActionButton url={url} body={{ action: "void" }} prompt={inv.status === "draft" ? "Reason for voiding this draft" : "Reason for voiding (the ledger entry will be reversed)"} variant="danger">
               Void
             </ActionButton>
@@ -72,6 +74,12 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
 
       {inv.status === "draft" && !waiting && <Notice tone="info">Draft: not yet in accounts payable or the ledger. Check the lines against the supplier&apos;s document, then post.</Notice>}
       <ApprovalNotices approvals={approvals} />
+
+      {inv.status === "draft" && !withholdings.length && (supplier.withholdingCodeId || (supplier.country && supplier.country !== "MY")) && (
+        <Notice tone="caution" title="Withholding tax?">
+          {supplier.name} is {supplier.withholdingCodeId ? "set to have withholding tax on its invoices" : "outside Malaysia"}. Payments to non-residents for services, royalties, interest and contracts may need tax withheld; enter it below before posting, or leave it blank if none applies.
+        </Notice>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-3 lg:items-start">
         <Card className="lg:col-span-2">
@@ -119,8 +127,14 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               )}
               {inv.status !== "draft" && inv.status !== "void" && (
                 <>
+                  {Number(inv.withheldMyr) > 0 && (
+                    <>
+                      <dt className="text-graphite">Withholding tax (to LHDN)</dt>
+                      <dd className="num text-right">{formatMYR(inv.withheldMyr)}</dd>
+                    </>
+                  )}
                   <dt className="text-graphite">Paid or credited</dt>
-                  <dd className="num text-right">{formatMYR(inv.amountPaidMyr)}</dd>
+                  <dd className="num text-right">{formatMYR(Number(inv.amountPaidMyr) - Number(inv.withheldMyr))}</dd>
                   <dt className="font-semibold text-ink">Outstanding</dt>
                   <dd className={overdue ? "num text-right font-semibold text-negative" : "num text-right font-semibold"}>{formatMYR(outstanding)}</dd>
                 </>
@@ -142,6 +156,45 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               />
             </CardBody>
           </Card>
+          {(withholdings.length > 0 || (manage && inv.status === "draft")) && (
+            <Card>
+              <CardHeader
+                title="Withholding tax"
+                description={inv.status === "draft" ? "Deducted when the invoice is posted and owed to LHDN within one month." : `${formatMYR(inv.withheldMyr)} withheld for LHDN; the supplier is owed the rest.`}
+              />
+              <CardBody className={inv.status === "draft" && manage ? undefined : "p-0"}>
+                {inv.status === "draft" && manage ? (
+                  <InvoiceWithholdingForm
+                    invoiceId={id}
+                    totalMyr={Number(inv.totalMyr)}
+                    suggestedCodeId={whtCodes.some(({ c }) => c.id === supplier.withholdingCodeId) ? supplier.withholdingCodeId : null}
+                    codes={whtCodes.map(({ c }) => ({ id: c.id, code: c.code, label: c.label, ratePct: Number(c.ratePct), base: c.base, form: c.form }))}
+                    initial={withholdings.map(({ w }) => ({ codeId: w.codeId, baseMyr: Number(w.baseMyr), ratePct: Number(w.ratePct), rateNote: w.rateNote }))}
+                  />
+                ) : (
+                  <Table>
+                    <tbody>
+                      {withholdings.map(({ w, remittanceNo, remittanceDate }) => (
+                        <tr key={w.id}>
+                          <td>
+                            <span className="font-semibold">{w.code}</span> <span className="text-mist">{w.form}</span>
+                            <div className="text-[11.5px] text-mist">
+                              {Number(w.ratePct)}% of {formatMYR(w.baseMyr)}
+                              {w.rateNote ? ` · ${w.rateNote}` : ""}
+                            </div>
+                            <div className="text-[11.5px] text-mist">
+                              {remittanceNo ? `Paid to LHDN ${formatDate(remittanceDate)} (${remittanceNo})` : w.dueOn ? `Due to LHDN ${formatDate(w.dueOn)}` : "Withheld on posting"}
+                            </div>
+                          </td>
+                          <td className="r num">{formatMYR(w.amountMyr)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                )}
+              </CardBody>
+            </Card>
+          )}
           <Card>
             <CardHeader title="Payments and credits" />
             <CardBody className={d.payments.length || credits.length ? "p-0" : undefined}>

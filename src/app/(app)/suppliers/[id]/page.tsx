@@ -25,6 +25,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
   if (!s) notFound();
   const purchasing = can(user.role, "purchasing.view");
   const finance = can(user.role, "accounting.view");
+  const [wht] = s.withholdingCodeId ? await db().select().from(schema.withholdingTaxCodes).where(eq(schema.withholdingTaxCodes.id, s.withholdingCodeId)).limit(1) : [];
   const [[perf], orders, invoices, payments] = await Promise.all([
     supplierPerformance(id),
     purchasing ? listOrders({ supplierId: id }) : Promise.resolve([]),
@@ -101,6 +102,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
                 { label: "SSM registration", value: s.businessRegNo },
                 { label: "TIN", value: s.taxId },
                 { label: "SST no.", value: s.sstNo },
+                { label: "Withholding tax", value: wht ? `${wht.code} · ${Number(wht.ratePct)}% (${wht.form})${wht.active ? "" : ", no longer in use"}` : "None usually" },
                 { label: "e-Invoice", value: s.selfBilledClassification ? `Self-billed by JAN MAYEN (${s.selfBilledClassification} ${codeName("classifications", s.selfBilledClassification) ?? ""})` : "Issues its own" },
                 ...(finance || manage ? [{ label: "Bank", value: s.bankName }, { label: "Account name", value: s.bankAccountName }, { label: "Account no.", value: s.bankAccountNo }] : []),
               ]}

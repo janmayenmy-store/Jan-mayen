@@ -42,6 +42,13 @@ export const SUPPLIER_SCHEMA = z.object({
     .or(z.literal("").transform(() => null))
     .transform((v) => v ?? null),
   einvoiceProfile: profileSchema.optional(),
+  /** Withholding tax code suggested on this supplier's invoices. */
+  withholdingCodeId: z
+    .string()
+    .uuid()
+    .nullish()
+    .or(z.literal("").transform(() => null))
+    .transform((v) => v ?? null),
 });
 
 /** The e-Invoice details are encrypted; the audit trail records that they changed, not what they are. */

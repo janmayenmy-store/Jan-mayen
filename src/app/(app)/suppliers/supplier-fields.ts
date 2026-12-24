@@ -2,6 +2,29 @@ import type { FormSection } from "@/components/forms/sectioned-form";
 import { codeName, ID_TYPE_LABELS, ID_TYPES } from "@/lib/einvoice/codes";
 import { SELF_BILLED_CLASSIFICATIONS } from "@/lib/services/suppliers";
 
+export type WithholdingCodeOption = { id: string; code: string; label: string; ratePct: string; form: string };
+
+/** The supplier form, with the withholding tax codes in use to choose from. */
+export function supplierSections(withholdingCodes: WithholdingCodeOption[]): FormSection[] {
+  const withholding: FormSection = {
+    title: "Withholding tax",
+    description:
+      "For a supplier whose invoices usually carry withholding tax, such as a non-resident providing services in Malaysia, royalties or interest. The code is suggested on each new invoice from this supplier; the tax is entered and checked on the invoice before it is posted.",
+    fields: [
+      {
+        name: "withholdingCodeId",
+        label: "Usual withholding tax",
+        type: "select",
+        span: 2,
+        options: [{ value: "", label: "None" }, ...withholdingCodes.map((c) => ({ value: c.id, label: `${c.code} · ${c.label} (${Number(c.ratePct)}%, ${c.form})` }))],
+        hint: withholdingCodes.length ? undefined : "No codes in use yet: a Finance Manager adds them in Accounting → Withholding tax",
+      },
+    ],
+  };
+  const i = SUPPLIER_SECTIONS.findIndex((s) => s.title === "Bank details");
+  return [...SUPPLIER_SECTIONS.slice(0, i), withholding, ...SUPPLIER_SECTIONS.slice(i)];
+}
+
 export const SUPPLIER_SECTIONS: FormSection[] = [
   {
     title: "Supplier",

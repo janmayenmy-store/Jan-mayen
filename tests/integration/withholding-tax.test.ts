@@ -16,6 +16,7 @@ import { previewRevaluation, saveRate } from "@/lib/services/fx";
 import { accountBalances } from "@/lib/services/ledger";
 import { payablesAgeing } from "@/lib/services/payables-reports";
 import { createSupplierInvoice, createSupplierPayment, postSupplierInvoice, voidSupplierInvoice, voidSupplierPayment } from "@/lib/services/purchasing";
+import { updateSupplier } from "@/lib/services/suppliers";
 import { reconcilePayables } from "@/lib/services/reconciliation";
 import {
   invoiceWithholdings,
@@ -68,6 +69,14 @@ describe("codes", () => {
     }
     expect(Object.keys(codes).sort()).toEqual(["107A-10", "107A-3", "109-INT", "109-ROY", "109B"]);
     await expect(saveWithholdingCode(userId, null, WHT_PRESETS[0])).rejects.toThrow(/already exists/);
+  });
+
+  it("keeps a supplier's usual code, clears it on a blank choice, and refuses anything but a code id", async () => {
+    await updateSupplier(userId, sgId, { code: "SG1", name: "Example Consulting Pte Ltd", country: "SG", currency: "USD", withholdingCodeId: codes["109B"] });
+    expect((await db().select().from(schema.suppliers).where(eq(schema.suppliers.id, sgId)))[0].withholdingCodeId).toBe(codes["109B"]);
+    await updateSupplier(userId, sgId, { code: "SG1", name: "Example Consulting Pte Ltd", country: "SG", currency: "USD", withholdingCodeId: "" });
+    expect((await db().select().from(schema.suppliers).where(eq(schema.suppliers.id, sgId)))[0].withholdingCodeId).toBeNull();
+    await expect(updateSupplier(userId, sgId, { code: "SG1", name: "Example Consulting Pte Ltd", withholdingCodeId: "109B" })).rejects.toThrow();
   });
 
   it("counts the deadline as one month after paying or crediting", () => {
