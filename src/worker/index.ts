@@ -12,7 +12,7 @@ import { runShopifySync } from "@/lib/integrations/shopify/sync";
 import { processPendingWebhooks, purgeOldWebhooks } from "@/lib/integrations/shopify/webhooks";
 import { pushMovementToShopify } from "@/lib/integrations/shopify/push";
 import { purgeExpiredSessions } from "@/lib/auth/session-maintenance";
-import { createBoss, ensureQueues, QUEUES, type BufferSyncJob, type ReportJob, type ShopifySyncJob } from "@/lib/jobs/queue";
+import { createBoss, ensureQueues, QUEUES, type BufferSyncJob, type EinvoiceStatusJob, type ReportJob, type ShopifySyncJob } from "@/lib/jobs/queue";
 import { jobHandlers } from "@/lib/jobs/handlers";
 
 const TZ = process.env.BUSINESS_TIMEZONE || "Asia/Kuala_Lumpur";
@@ -47,6 +47,8 @@ async function main() {
   await boss.schedule(QUEUES.webhooks, "* * * * *", {}, { tz: TZ });
   await boss.schedule(QUEUES.crmRefresh, "15 3 * * *", {}, { tz: TZ });
   await boss.schedule(QUEUES.maintenance, "45 3 * * *", {}, { tz: TZ });
+  await boss.schedule(QUEUES.einvoiceStatus, "*/2 * * * *", {} satisfies EinvoiceStatusJob, { tz: TZ, key: "submissions" });
+  await boss.schedule(QUEUES.einvoiceStatus, "23 * * * *", { documents: true } satisfies EinvoiceStatusJob, { tz: TZ, key: "documents" });
   await boss.schedule(QUEUES.report, "0 7 * * *", { type: "daily", email: true } satisfies ReportJob, { tz: TZ, key: "daily" });
   await boss.schedule(QUEUES.report, "30 7 * * 1", { type: "weekly", email: true } satisfies ReportJob, { tz: TZ, key: "weekly" });
   await boss.schedule(QUEUES.report, "0 8 1 * *", { type: "monthly", email: true } satisfies ReportJob, { tz: TZ, key: "monthly" });
@@ -109,6 +111,10 @@ async function main() {
 
   await boss.work(QUEUES.crmRefresh, async () => {
     await jobHandlers.crmRefresh?.();
+  });
+
+  await boss.work<EinvoiceStatusJob>(QUEUES.einvoiceStatus, { batchSize: 1 }, async ([job]) => {
+    await jobHandlers.einvoiceStatus?.(job.data ?? {});
   });
 
   await boss.work<ReportJob>(QUEUES.report, { batchSize: 1 }, async ([job]) => {

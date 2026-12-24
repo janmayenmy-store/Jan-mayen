@@ -10,6 +10,7 @@ import { companyParty } from "@/lib/einvoice/parties";
 import { formatMoney, formatMYR } from "@/lib/money";
 import { readParams, type SearchParams } from "@/lib/page";
 import { getSettings } from "@/lib/settings";
+import { credentialMetadata } from "@/lib/integrations/credentials";
 import { einvoiceWorklist, listEinvoiceDocuments } from "@/lib/services/einvoices";
 import { STATUS_LABEL, STATUS_TONE } from "./status";
 
@@ -21,12 +22,15 @@ export default async function EinvoicesPage({ searchParams }: { searchParams: Se
   const user = await requireUser("accounting.view");
   const params = await readParams(searchParams);
   const manage = can(user.role, "accounting.manage");
-  const [docs, work, company, einvoice] = await Promise.all([
+  const [docs, work, company, einvoice, creds, readyDocs] = await Promise.all([
     listEinvoiceDocuments({ status: params.status, kind: params.kind }),
     einvoiceWorklist(),
     getSettings("company"),
     getSettings("einvoice"),
+    credentialMetadata(),
+    listEinvoiceDocuments({ status: "ready", limit: 500 }),
   ]);
+  const connected = !!creds[einvoice.environment === "sandbox" ? "myinvois_sandbox" : "myinvois_production"];
   const me = companyParty(company, einvoice);
   const missing = [
     !me.tin && "TIN",
@@ -53,6 +57,11 @@ export default async function EinvoicesPage({ searchParams }: { searchParams: Se
           Version {einvoice.documentVersion}
           {einvoice.documentVersion === "1.0" ? " (no digital signature)." : " (signed)."}
         </Notice>
+        {!connected && (
+          <Notice tone="caution" title={`MyInvois ${einvoice.environment} not connected`}>
+            Documents can be prepared and checked, but not submitted, until the ERP system&apos;s client ID and secret for the {einvoice.environment} are entered in Settings → Integrations.
+          </Notice>
+        )}
         {missing.length > 0 ? (
           <Notice tone="caution" title="Company details incomplete">
             Add the company {missing.join(", ")} in Settings → Company. Every document stays a draft until then.
@@ -178,6 +187,17 @@ export default async function EinvoicesPage({ searchParams }: { searchParams: Se
           description="Each document is checked against LHDN's published rules when it is prepared. A draft lists what to fix; a ready document can be submitted."
           actions={
             <div className="flex flex-wrap gap-2">
+              {manage && connected && readyDocs.length > 0 && (
+                <ActionButton
+                  url="/api/accounting/einvoices/submit"
+                  body={{ ids: readyDocs.map((d) => d.id) }}
+                  variant="primary"
+                  size="sm"
+                  confirm={`Submit ${readyDocs.length} ready document${readyDocs.length === 1 ? "" : "s"} to MyInvois ${einvoice.environment}?${einvoice.environment === "production" ? " Production e-Invoices are legal documents." : ""}`}
+                >
+                  Submit {readyDocs.length} ready
+                </ActionButton>
+              )}
               <SelectFilter basePath="/accounting/einvoices" params={params} name="status" label="Status" options={Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
               <SelectFilter basePath="/accounting/einvoices" params={params} name="kind" label="Type" options={Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }))} />
             </div>

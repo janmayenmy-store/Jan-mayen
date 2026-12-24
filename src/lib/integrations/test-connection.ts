@@ -1,16 +1,18 @@
 /** Verifies integration credentials before they are saved, returning non-secret metadata for display. */
-import type { AnthropicCredentials, BufferCredentials, Provider, ShopifyCredentials, SmtpCredentials } from "./credentials";
+import type { AnthropicCredentials, BufferCredentials, MyInvoisCredentials, Provider, ShopifyCredentials, SmtpCredentials } from "./credentials";
+import { MyInvoisClient } from "./myinvois/client";
 import { normaliseShopDomain, resetShopifyClientCache, ShopifyClient } from "./shopify/client";
 import { SHOP_QUERY } from "./shopify/queries";
 import { ACCOUNT_QUERY, BufferClient } from "./buffer/client";
 
 type Result = { ok: true; message: string; metadata: Record<string, unknown> } | { ok: false; message: string };
 
-export async function testIntegration(provider: Provider, creds: ShopifyCredentials | BufferCredentials | AnthropicCredentials | SmtpCredentials): Promise<Result> {
+export async function testIntegration(provider: Provider, creds: ShopifyCredentials | BufferCredentials | AnthropicCredentials | SmtpCredentials | MyInvoisCredentials): Promise<Result> {
   try {
     if (provider === "shopify") return await testShopify(creds as ShopifyCredentials);
     if (provider === "buffer") return await testBuffer(creds as BufferCredentials);
     if (provider === "anthropic") return await testAnthropic(creds as AnthropicCredentials);
+    if (provider === "myinvois_sandbox" || provider === "myinvois_production") return await testMyInvois(provider === "myinvois_sandbox" ? "sandbox" : "production", creds as MyInvoisCredentials);
     return await testSmtp(creds as SmtpCredentials);
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) };
@@ -67,4 +69,12 @@ async function testSmtp(c: SmtpCredentials): Promise<Result> {
   const transport = nodemailer.createTransport({ host: c.host, port: c.port, secure: c.secure, auth: c.user ? { user: c.user, pass: c.password } : undefined });
   await transport.verify();
   return { ok: true, message: `SMTP server ${c.host}:${c.port} accepted the connection.`, metadata: { host: c.host, port: c.port, from: c.from } };
+}
+
+/** Logs in to MyInvois: proves the client ID and secret without sending any document. */
+async function testMyInvois(environment: "sandbox" | "production", c: MyInvoisCredentials): Promise<Result> {
+  if (!c.clientId || !c.clientSecret) return { ok: false, message: "Enter the client ID and client secret from the MyInvois portal (ERP system registration)." };
+  const client = new MyInvoisClient(environment, c);
+  await client.token(true);
+  return { ok: true, message: `Logged in to MyInvois ${environment === "sandbox" ? "sandbox (pre-production)" : "production"}.`, metadata: { environment, clientId: c.clientId } };
 }

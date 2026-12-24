@@ -15,11 +15,13 @@ export const QUEUES = {
   report: "report-generate",
   maintenance: "maintenance",
   stockPush: "stock-push",
+  einvoiceStatus: "einvoice-status",
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
 export type ShopifySyncJob = { resources?: ("products" | "customers" | "orders" | "inventory")[]; full?: boolean; trigger: "schedule" | "manual" | "initial"; userId?: string | null };
 export type BufferSyncJob = { full?: boolean; trigger: "schedule" | "manual" | "initial"; userId?: string | null };
+export type EinvoiceStatusJob = { documents?: boolean };
 export type ReportJob = { type: "daily" | "weekly" | "monthly"; periodStart?: string; periodEnd?: string; email?: boolean; userId?: string | null };
 
 /** Queue policies: sync queues are "stately" — at most one queued and one running, so clicks and schedules never pile up. */
@@ -32,6 +34,7 @@ const QUEUE_OPTIONS: Record<QueueName, { policy: "standard" | "stately"; retryLi
   "report-generate": { policy: "standard", retryLimit: 2, expireInSeconds: 1800 },
   maintenance: { policy: "stately", retryLimit: 1, expireInSeconds: 3600 },
   "stock-push": { policy: "standard", retryLimit: 3, expireInSeconds: 600 },
+  "einvoice-status": { policy: "stately", retryLimit: 0, expireInSeconds: 600 },
 };
 
 export function createBoss(role: "producer" | "worker", connectionString = env().DATABASE_URL) {

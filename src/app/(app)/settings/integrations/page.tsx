@@ -8,7 +8,7 @@ import { IntegrationForm, type IntegrationField } from "./integration-form";
 
 export const metadata = { title: "Integrations" };
 
-const FORMS: { provider: "shopify" | "buffer" | "anthropic" | "smtp"; title: string; description: string; fields: IntegrationField[] }[] = [
+const FORMS: { provider: "shopify" | "buffer" | "anthropic" | "smtp" | "myinvois_sandbox" | "myinvois_production"; title: string; description: string; fields: IntegrationField[] }[] = [
   {
     provider: "shopify",
     title: "Shopify",
@@ -37,6 +37,26 @@ const FORMS: { provider: "shopify" | "buffer" | "anthropic" | "smtp"; title: str
     title: "Anthropic (AI Business Assistant)",
     description: "The assistant sends questions and the ERP figures it reads to the Anthropic API. The key is stored encrypted and used only on the server.",
     fields: [{ name: "apiKey", label: "API key", secret: true, required: true }],
+  },
+  {
+    provider: "myinvois_sandbox",
+    title: "LHDN MyInvois — sandbox",
+    description:
+      "For test submissions to LHDN's pre-production system. Register the ERP as an ERP system in the MyInvois pre-production portal (preprod.myinvois.hasil.gov.my) and enter the client ID and secret it issues. Saving logs in once to check them; no document is sent.",
+    fields: [
+      { name: "clientId", label: "Client ID", required: true },
+      { name: "clientSecret", label: "Client secret", secret: true, hint: "Leave blank to keep the stored secret" },
+    ],
+  },
+  {
+    provider: "myinvois_production",
+    title: "LHDN MyInvois — production",
+    description:
+      "For legal e-Invoices. Register the ERP system in the MyInvois portal (myinvois.hasil.gov.my) and enter its client ID and secret. Documents go to production only when Settings → Company sets the e-Invoice environment to production.",
+    fields: [
+      { name: "clientId", label: "Client ID", required: true },
+      { name: "clientSecret", label: "Client secret", secret: true, hint: "Leave blank to keep the stored secret" },
+    ],
   },
   {
     provider: "smtp",
@@ -73,7 +93,7 @@ export default async function IntegrationsPage() {
         const m = meta[f.provider];
         const md = (m?.metadata ?? {}) as Record<string, unknown>;
         const initial: Record<string, unknown> =
-          f.provider === "shopify" ? { shopDomain: shopify?.shopDomain ?? "", clientId: shopify?.clientId ?? "" } : f.provider === "smtp" && smtp ? { host: smtp.host, port: smtp.port, secure: smtp.secure, user: smtp.user ?? "", from: smtp.from } : f.provider === "buffer" ? { organizationId: md.organizationId ?? "" } : {};
+          f.provider === "shopify" ? { shopDomain: shopify?.shopDomain ?? "", clientId: shopify?.clientId ?? "" } : f.provider === "smtp" && smtp ? { host: smtp.host, port: smtp.port, secure: smtp.secure, user: smtp.user ?? "", from: smtp.from } : f.provider === "buffer" ? { organizationId: md.organizationId ?? "" } : f.provider.startsWith("myinvois") ? { clientId: md.clientId ?? "" } : {};
         const details = Object.entries(md)
           .filter(([k, v]) => k !== "hints" && v !== null && typeof v !== "object")
           .map(([k, v]) => ({ label: k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()), value: String(v) }));

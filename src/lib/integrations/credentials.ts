@@ -19,8 +19,17 @@ export type ShopifyCredentials = {
 export type BufferCredentials = { apiKey: string; organizationId?: string };
 export type AnthropicCredentials = { apiKey: string };
 export type SmtpCredentials = { host: string; port: number; secure: boolean; user?: string; password?: string; from: string };
+/** LHDN MyInvois ERP system credentials, registered by the company in the MyInvois portal (one set per environment). */
+export type MyInvoisCredentials = { clientId: string; clientSecret: string };
 
-type Map = { shopify: ShopifyCredentials; buffer: BufferCredentials; anthropic: AnthropicCredentials; smtp: SmtpCredentials };
+type Map = {
+  shopify: ShopifyCredentials;
+  buffer: BufferCredentials;
+  anthropic: AnthropicCredentials;
+  smtp: SmtpCredentials;
+  myinvois_sandbox: MyInvoisCredentials;
+  myinvois_production: MyInvoisCredentials;
+};
 export type Provider = keyof Map;
 
 export async function getCredentials<P extends Provider>(provider: P): Promise<Map[P] | null> {
@@ -50,7 +59,7 @@ export async function credentialMetadata() {
     .from(schema.integrationCredentials);
   const out: Partial<Record<Provider, { metadata: Record<string, unknown>; updatedAt: Date; source: "database" | "environment" }>> = {};
   for (const r of rows) out[r.provider as Provider] = { metadata: r.metadata as Record<string, unknown>, updatedAt: r.updatedAt, source: "database" };
-  for (const p of ["shopify", "buffer", "anthropic", "smtp"] as Provider[]) {
+  for (const p of ["shopify", "buffer", "anthropic", "smtp", "myinvois_sandbox", "myinvois_production"] as Provider[]) {
     if (!out[p] && fallbackFromEnv(p)) out[p] = { metadata: { configuredVia: "environment variables" }, updatedAt: new Date(0), source: "environment" };
   }
   return out;
@@ -70,6 +79,12 @@ function fallbackFromEnv<P extends Provider>(provider: P): Map[P] | null {
   }
   if (provider === "buffer" && e.BUFFER_API_KEY) return { apiKey: e.BUFFER_API_KEY, organizationId: e.BUFFER_ORGANIZATION_ID } as Map[P];
   if (provider === "anthropic" && e.ANTHROPIC_API_KEY) return { apiKey: e.ANTHROPIC_API_KEY } as Map[P];
+  if (provider === "myinvois_sandbox" && e.MYINVOIS_SANDBOX_CLIENT_ID && e.MYINVOIS_SANDBOX_CLIENT_SECRET) {
+    return { clientId: e.MYINVOIS_SANDBOX_CLIENT_ID, clientSecret: e.MYINVOIS_SANDBOX_CLIENT_SECRET } as Map[P];
+  }
+  if (provider === "myinvois_production" && e.MYINVOIS_CLIENT_ID && e.MYINVOIS_CLIENT_SECRET) {
+    return { clientId: e.MYINVOIS_CLIENT_ID, clientSecret: e.MYINVOIS_CLIENT_SECRET } as Map[P];
+  }
   if (provider === "smtp" && e.SMTP_HOST && e.SMTP_FROM) {
     return { host: e.SMTP_HOST, port: Number(e.SMTP_PORT ?? 587), secure: e.SMTP_SECURE === "true", user: e.SMTP_USER, password: e.SMTP_PASSWORD, from: e.SMTP_FROM } as Map[P];
   }

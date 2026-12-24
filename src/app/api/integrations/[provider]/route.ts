@@ -15,6 +15,8 @@ const schemas = {
   }),
   buffer: z.object({ apiKey: z.string().trim().nullish(), organizationId: z.string().trim().nullish() }),
   anthropic: z.object({ apiKey: z.string().trim().nullish() }),
+  myinvois_sandbox: z.object({ clientId: z.string().trim().nullish(), clientSecret: z.string().trim().nullish() }),
+  myinvois_production: z.object({ clientId: z.string().trim().nullish(), clientSecret: z.string().trim().nullish() }),
   smtp: z.object({
     host: z.string().trim().min(1),
     port: z.coerce.number().int().min(1).max(65535),

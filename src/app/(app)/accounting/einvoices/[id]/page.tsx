@@ -9,6 +9,9 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { codeName, codeOptions, GENERAL_TINS, ID_TYPE_LABELS, type IdType } from "@/lib/einvoice/codes";
 import type { EinvoiceParty } from "@/lib/einvoice/model";
 import { formatMoney } from "@/lib/money";
+import QRCode from "qrcode";
+import { validationLink } from "@/lib/integrations/myinvois/client";
+import { CANCEL_WINDOW_HOURS } from "@/lib/services/einvoice-submission";
 import { getEinvoice } from "@/lib/services/einvoices";
 import { STATUS_LABEL, STATUS_TONE } from "../status";
 
@@ -73,6 +76,13 @@ export default async function EinvoicePage({ params }: { params: Promise<{ id: s
   const currency = doc?.currency ?? row.currency;
   // A customer's identity and contact details are personal data: shown only to roles that see customer details.
   const maskBuyer = !pii && row.sourceType === "order";
+  const link = row.externalUuid && row.longId && row.environment ? validationLink(row.environment, row.externalUuid, row.longId) : null;
+  const qr = link ? await QRCode.toDataURL(link, { margin: 1, width: 180, errorCorrectionLevel: "M" }) : null;
+  const canSubmit = manage && ["ready", "invalid"].includes(row.status) && errors.filter((i) => i.field !== "lhdn").length === 0;
+  const canCheck = manage && !!row.externalUuid && ["submitted", "valid", "rejection_requested"].includes(row.status);
+  const cancelUntil = row.validatedAt ? new Date(row.validatedAt.getTime() + CANCEL_WINDOW_HOURS * 3600_000) : null;
+  // eslint-disable-next-line react-hooks/purity -- a server component renders once per request
+  const canCancel = can(user.role, "accounting.lock") && ["valid", "rejection_requested"].includes(row.status) && !!cancelUntil && cancelUntil.getTime() > Date.now();
 
   return (
     <div className="space-y-6">
@@ -93,6 +103,30 @@ export default async function EinvoicePage({ params }: { params: Promise<{ id: s
           description={`${e.kindLabel}${doc ? ` · version ${doc.version}` : ""}`}
           actions={
             <div className="flex flex-wrap gap-2">
+              {canSubmit && (
+                <ActionButton
+                  url="/api/accounting/einvoices/submit"
+                  body={{ ids: [row.id] }}
+                  size="sm"
+                  variant="primary"
+                  confirm={row.environment === "production" || !row.environment ? "Submit this e-Invoice to MyInvois now? Check Settings → Company for the environment: a production e-Invoice is a legal document." : undefined}
+                >
+                  {row.status === "invalid" ? "Submit again" : "Submit to MyInvois"}
+                </ActionButton>
+              )}
+              {canCheck && (
+                <ActionButton url={`/api/accounting/einvoices/${row.id}/check`} size="sm">
+                  Check status
+                </ActionButton>
+              )}
+              {canCancel && (
+                <ActionButton url={`/api/accounting/einvoices/${row.id}/cancel`} size="sm" variant="danger" prompt="Reason for cancelling (shown in MyInvois, up to 300 characters):">
+                  Cancel in MyInvois
+                </ActionButton>
+              )}
+              <a className={buttonClass("secondary", "sm")} href={`/api/accounting/einvoices/${row.id}/pdf`}>
+                PDF
+              </a>
               <a className={buttonClass("secondary", "sm")} href={`/api/accounting/einvoices/${row.id}?format=ubl`}>
                 {row.submittedDocument ? "Submitted document" : "Preview document"}
               </a>
@@ -144,6 +178,28 @@ export default async function EinvoicePage({ params }: { params: Promise<{ id: s
           </div>
         </CardBody>
       </Card>
+
+      {link && qr && (
+        <Card>
+          <CardHeader title="Validated by LHDN" description="The validation link and its QR code are printed on the PDF copy. Anyone with the link can see the document in MyInvois." />
+          <CardBody className="flex flex-wrap items-center gap-6">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a generated data URL */}
+            <img src={qr} alt="QR code of the LHDN validation link" width={140} height={140} />
+            <div className="space-y-2 text-[13px]">
+              <a href={link} target="_blank" rel="noreferrer" className="break-all font-semibold hover:underline">
+                {link}
+              </a>
+              {cancelUntil && row.status === "valid" && <p className="text-mist">Can be cancelled in MyInvois until {formatDateTime(cancelUntil)}; after that, issue a credit or refund note.</p>}
+            </div>
+          </CardBody>
+        </Card>
+      )}
+
+      {row.status === "rejection_requested" && (
+        <Notice tone="caution" title="The buyer asked LHDN to reject this e-Invoice">
+          {row.statusReason ?? "No reason given."} Cancel it and issue a corrected one, or agree with the buyer that it stands.
+        </Notice>
+      )}
 
       {!doc && (
         <Notice tone="caution" title="Prepared in the earlier format">
