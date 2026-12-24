@@ -4,8 +4,11 @@ import { SELF_BILLED_CLASSIFICATIONS } from "@/lib/services/suppliers";
 
 export type WithholdingCodeOption = { id: string; code: string; label: string; ratePct: string; form: string };
 
-/** The supplier form, with the withholding tax codes in use to choose from. */
-export function supplierSections(withholdingCodes: WithholdingCodeOption[]): FormSection[] {
+/**
+ * The supplier form, with the withholding tax codes in use to choose from. A new supplier gets its code
+ * automatically (SUP-0001, SUP-0002…), so the field is shown only when editing.
+ */
+export function supplierSections(withholdingCodes: WithholdingCodeOption[], mode: "new" | "edit" = "edit"): FormSection[] {
   const withholding: FormSection = {
     title: "Withholding tax",
     description:
@@ -22,7 +25,13 @@ export function supplierSections(withholdingCodes: WithholdingCodeOption[]): For
     ],
   };
   const i = SUPPLIER_SECTIONS.findIndex((s) => s.title === "Bank details");
-  return [...SUPPLIER_SECTIONS.slice(0, i), withholding, ...SUPPLIER_SECTIONS.slice(i)];
+  const sections = [...SUPPLIER_SECTIONS.slice(0, i), withholding, ...SUPPLIER_SECTIONS.slice(i)];
+  if (mode === "edit") return sections;
+  return sections.map((s) =>
+    s.title === "Supplier"
+      ? { ...s, description: "The code is given automatically when you save: SUP-0001, SUP-0002 and so on. It appears on purchase orders and reports.", fields: s.fields.filter((f) => f.name !== "code") }
+      : s,
+  );
 }
 
 export const SUPPLIER_SECTIONS: FormSection[] = [
@@ -30,7 +39,7 @@ export const SUPPLIER_SECTIONS: FormSection[] = [
     title: "Supplier",
     description: "The code appears on purchase orders and reports.",
     fields: [
-      { name: "code", label: "Code", required: true, placeholder: "e.g. BATIK01" },
+      { name: "code", label: "Code", required: true, hint: "Given automatically. Keep it unless it is wrong: documents link to the supplier, not the code, so a change shows on them too." },
       { name: "name", label: "Name", required: true },
       { name: "contactName", label: "Contact person" },
       { name: "email", label: "Email", type: "email" },

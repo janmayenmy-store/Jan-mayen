@@ -14,7 +14,7 @@ export default async function NewSupplierPage() {
       <PageHeader title="New supplier" />
       <Card>
         <CardBody>
-          <SectionedForm url="/api/suppliers" sections={supplierSections(codes)} initial={SUPPLIER_DEFAULTS} submitLabel="Add supplier" redirectTemplate="/suppliers/{id}" />
+          <SectionedForm url="/api/suppliers" sections={supplierSections(codes, "new")} initial={SUPPLIER_DEFAULTS} submitLabel="Add supplier" redirectTemplate="/suppliers/{id}" />
         </CardBody>
       </Card>
     </>
