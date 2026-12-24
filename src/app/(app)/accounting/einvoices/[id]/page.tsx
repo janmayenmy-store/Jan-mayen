@@ -333,7 +333,7 @@ export default async function EinvoicePage({ params }: { params: Promise<{ id: s
         <CardHeader title="Submissions" description="Every time this document was sent to MyInvois, with LHDN's answer." />
         <CardBody className="p-0">
           {e.attempts.length === 0 ? (
-            <EmptyState title="Not submitted yet" />
+            <EmptyState title={row.externalUuid ? "No attempts recorded in the ERP" : "Not submitted yet"} />
           ) : (
             <Table>
               <thead>
