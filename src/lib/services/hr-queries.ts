@@ -3,6 +3,8 @@ import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "d
 import { db, schema } from "@/lib/db";
 import { likeTerm } from "@/lib/page";
 import { localDate } from "@/lib/dates";
+import { CONTROL_ACCOUNTS } from "@/lib/db/seed-data";
+import { activeExpenseCategoryOptions } from "./expense-categories";
 
 export async function listEmployees(f: { q?: string; status?: string }) {
   const conds: SQL[] = [];
@@ -72,8 +74,9 @@ export async function userOptions(exceptEmployeeId?: string) {
 
 export const leaveTypeOptions = () => db().select().from(schema.leaveTypes).where(eq(schema.leaveTypes.isActive, true)).orderBy(asc(schema.leaveTypes.sortOrder), asc(schema.leaveTypes.name));
 export const payItemTypes = () => db().select().from(schema.payItemTypes).orderBy(asc(schema.payItemTypes.kind), asc(schema.payItemTypes.name));
-export const expenseCategoryOptions = () =>
-  db().select({ value: schema.expenseCategories.id, label: schema.expenseCategories.name }).from(schema.expenseCategories).where(eq(schema.expenseCategories.isActive, true)).orderBy(asc(schema.expenseCategories.name));
+/** Categories staff can claim: active ones, without those that settle supplier stock. */
+export const expenseCategoryOptions = async () =>
+  (await activeExpenseCategoryOptions()).filter((c) => !CONTROL_ACCOUNTS.includes(c.label.slice(0, 4))).map(({ value, label }) => ({ value, label }));
 export const bankOptions = () => db().select({ value: schema.bankAccounts.id, label: schema.bankAccounts.name }).from(schema.bankAccounts).where(eq(schema.bankAccounts.isActive, true)).orderBy(asc(schema.bankAccounts.name));
 
 export async function listLeave(f: { status?: string; employeeId?: string; year?: number; limit?: number }) {

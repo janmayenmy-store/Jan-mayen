@@ -581,12 +581,13 @@ export async function createClaim(userId: string, raw: unknown, opts: { selfServ
     const [emp] = await tx.select().from(schema.employees).where(eq(schema.employees.id, input.employeeId)).limit(1);
     if (!emp) throw new HrError("Employee not found");
     const [cat] = await tx
-      .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code })
+      .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code, isActive: schema.expenseCategories.isActive })
       .from(schema.expenseCategories)
       .innerJoin(schema.accounts, eq(schema.accounts.id, schema.expenseCategories.accountId))
       .where(eq(schema.expenseCategories.id, input.categoryId))
       .limit(1);
     if (!cat) throw new HrError("Expense category not found");
+    if (!cat.isActive) throw new HrError(`The category ${cat.name} is no longer in use. Choose another category.`);
     if (CONTROL_ACCOUNTS.includes(cat.code)) throw new HrError(`${cat.name} cannot be claimed by staff: it settles supplier stock through Purchasing`);
     if ((await fixedAssetCodes(tx, [cat.code])).length) throw new HrError(`${cat.name} posts to a fixed-asset account; an asset bought by staff is registered under Accounting → Fixed assets`);
     const claimNo = await nextNumber(tx, "CLM");

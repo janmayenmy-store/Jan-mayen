@@ -108,7 +108,7 @@ export async function postAdjustment(id: string, userId: string) {
       lossSen += delta < 0 ? value : -value;
     }
     if (lossSen !== 0) {
-      const expenseAccount = reason === "sample" || reason === "gift" ? "6020" : ACC.shrinkage;
+      const expenseAccount = reason === "sample" || reason === "gift" ? ACC.samplesAndGifts : ACC.shrinkage;
       await postEntry(tx, {
         date: localDate(),
         description: `Stock adjustment ${adj.adjustmentNo} (${ADJUSTMENT_REASONS[reason]})`,

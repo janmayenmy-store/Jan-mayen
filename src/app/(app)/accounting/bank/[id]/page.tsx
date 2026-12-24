@@ -25,7 +25,7 @@ type Tab = (typeof TABS)[number];
 /** A starting account for booking, from the statement text. The user always confirms it. */
 function suggestAccount(description: string, amount: number) {
   if (amount > 0 && /stripe|ipay88|billplz|senangpay|razer|molpay|payex|shopify|paypal|fiuu|curlec|atome|grabpay/i.test(description)) return "1020";
-  if (amount < 0 && /charge|fee|commission|stamp duty|service tax/i.test(description)) return "6800";
+  if (amount < 0 && /charge|fee|commission|stamp duty|service tax/i.test(description)) return "6610";
   return undefined;
 }
 

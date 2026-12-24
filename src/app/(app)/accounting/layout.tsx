@@ -21,6 +21,7 @@ const TABS = [
   { href: "/accounting/einvoices", label: "e-Invoices" },
   { href: "/accounting/withholding", label: "Withholding tax" },
   { href: "/accounting/accounts", label: "Chart of accounts" },
+  { href: "/accounting/expense-categories", label: "Expense categories" },
 ];
 
 export default async function AccountingLayout({ children }: { children: React.ReactNode }) {

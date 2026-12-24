@@ -6,14 +6,14 @@
  */
 import { eq } from "drizzle-orm";
 import { closeDb, db, schema, type DbOrTx } from "./index";
-import { ASSET_CATEGORIES, CHART_OF_ACCOUNTS, EXPENSE_CATEGORIES, GATEWAY_FEE_RULES, LEAVE_TYPES, PAY_ITEM_TYPES, TAX_CODES } from "./seed-data";
+import { ASSET_CATEGORIES, CHART_OF_ACCOUNTS, EXPENSE_CATEGORIES, GATEWAY_FEE_RULES, LEAVE_TYPES, PAY_ITEM_TYPES, SYSTEM_EXPENSE_CODES, TAX_CODES } from "./seed-data";
 import { DEFAULT_RULES_EFFECTIVE, DEFAULT_RULES_NAME, SOURCES, defaultRules } from "../services/payroll/default-rules";
 
 export async function seedReferenceData(tx: DbOrTx = db()) {
   for (const a of CHART_OF_ACCOUNTS) {
     await tx
       .insert(schema.accounts)
-      .values({ ...a, cashFlowCategory: a.cashFlowCategory ?? "operating", isSystem: true })
+      .values({ ...a, cashFlowCategory: a.cashFlowCategory ?? "operating", isSystem: a.type !== "expense" || SYSTEM_EXPENSE_CODES.has(a.code) })
       .onConflictDoNothing({ target: schema.accounts.code });
   }
   const accounts = await tx.select({ id: schema.accounts.id, code: schema.accounts.code }).from(schema.accounts);

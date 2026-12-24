@@ -37,9 +37,9 @@ beforeAll(async () => {
   fm = u1.id;
   director = u2.id;
   await jn("2024-10-01", "Partners' capital", "1010", "3000", 10000);
-  await jn("2024-11-01", "Rent", "6600", "1010", 500);
+  await jn("2024-11-01", "Rent", "6110", "1010", 500);
   await jn("2025-06-15", "Consulting income", "1010", "4900", 3000.01);
-  await jn("2025-09-10", "Rent", "6600", "1010", 1000);
+  await jn("2025-09-10", "Rent", "6110", "1010", 1000);
   await jn("2026-02-01", "Consulting income", "1010", "4900", 500);
 });
 
@@ -114,14 +114,14 @@ describe("closing a year", () => {
     ]);
     expect([await balanceOf("3301"), await balanceOf("3302"), await balanceOf("3303"), await balanceOf("3200")]).toEqual([-250, -150, -100, 500]);
     expect((await getSettings("accounting")).lockDate).toBe("2024-12-31");
-    await expect(jn("2024-12-15", "Late rent", "6600", "1010", 10)).rejects.toThrow(/locked/);
+    await expect(jn("2024-12-15", "Late rent", "6110", "1010", 10)).rejects.toThrow(/locked/);
   });
 
   it("refuses while an approval request dated in the year is pending", async () => {
     await jn("2025-11-30", "Aina's drawings", "3301", "1010", 300);
     const held = await submitForPosting(
       "manual_journal",
-      { date: "2025-12-20", description: "Accrual", lines: [{ accountCode: "6600", debit: 50 }, { accountCode: "1010", credit: 50 }] },
+      { date: "2025-12-20", description: "Accrual", lines: [{ accountCode: "6110", debit: 50 }, { accountCode: "1010", credit: 50 }] },
       { id: fm, role: "finance_manager" },
     );
     if (held.status !== "pending") throw new Error("expected the journal to be held for approval");
@@ -236,7 +236,7 @@ describe("reopening", () => {
     expect(await balanceOf("3200")).toBeCloseTo(500, 2);
     await expect(db().execute(sql`UPDATE financial_year_closes SET reopen_reason = 'x' WHERE id = ${y25.id}`)).rejects.toThrow();
 
-    await jn("2025-12-28", "Late supplier invoice", "6600", "1010", 0.01);
+    await jn("2025-12-28", "Late supplier invoice", "6110", "1010", 0.01);
     const again = await closeFinancialYear(fm, "2025-12-31");
     expect(Number(again.profit)).toBe(2000);
     expect(again.allocations.map((a) => a.amount)).toEqual(["1000.00", "600.00", "400.00"]);

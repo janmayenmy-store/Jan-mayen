@@ -62,7 +62,7 @@ describe("in the database", () => {
   });
 
   it("refuses an employee deciding their own claim, and a recorder deciding what they recorded", async () => {
-    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Rental"));
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Rent"));
     const [emp] = await db()
       .insert(schema.employees)
       .values({ employeeNo: "E-SOD", fullName: "Example Staff", hireDate: "2026-01-01", basicSalary: "3000.00", userId: editor } as typeof schema.employees.$inferInsert)

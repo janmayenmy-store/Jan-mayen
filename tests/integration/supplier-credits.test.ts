@@ -141,7 +141,7 @@ describe("cost-only receipts at a Shopify location are counted once", () => {
   it("when Shopify receives them, the sync records them against the receipt and values nothing again", async () => {
     currentLevels = levels({ [ITEM_XS]: 7, [ITEM_S]: 3 }, "2026-12-04T00:00:00Z");
     await syncInventory({ trigger: "manual" });
-    expect([await bal("1200"), (await inventoryValuation()).value, await bal("5010")]).toEqual([600, 600, 0]);
+    expect([await bal("1200"), (await inventoryValuation()).value, await bal("5060")]).toEqual([600, 600, 0]);
     const [mv] = await db().select().from(schema.stockMovements).where(and(eq(schema.stockMovements.referenceType, "grn"), eq(schema.stockMovements.referenceId, costOnlyGrn.grn.id)));
     expect([mv.movementType, mv.quantity, mv.source]).toEqual(["purchase_receipt", 2, "shopify"]);
     const rec = await reconcileInventory();
@@ -153,7 +153,7 @@ describe("cost-only receipts at a Shopify location are counted once", () => {
     expect(r.grn.id).toBeTruthy();
     currentLevels = levels({ [ITEM_XS]: 7, [ITEM_S]: 5 }, "2026-12-04T06:00:00Z"); // 1 expected + 1 found
     await syncInventory({ trigger: "manual" });
-    expect(await bal("5010")).toBe(-60); // the one found unit only
+    expect(await bal("5060")).toBe(-60); // the one found unit only
     await expectNil();
   });
 });
@@ -176,7 +176,7 @@ describe("returning goods to a supplier and the supplier's credit note", () => {
     returnId = ret.id;
     const posted = await postPurchaseReturn(ret.id, userId);
     expect([posted.inventory, posted.supplierPrice, posted.variance]).toEqual(["108.00", "100.00", "8.00"]);
-    expect([(await bal("1200")) - before.inv, (await bal("2100")) - before.grni, await bal("5020")]).toEqual([-108, 100, 8]);
+    expect([(await bal("1200")) - before.inv, (await bal("2100")) - before.grni, await bal("5070")]).toEqual([-108, 100, 8]);
     expect(await onHand(s, erpWh)).toBe(8);
     const [pl] = await db().select().from(schema.purchaseOrderLines).where(eq(schema.purchaseOrderLines.id, rcv.poLine.id));
     expect(pl.quantityReceived).toBe(8);
@@ -208,9 +208,9 @@ describe("returning goods to a supplier and the supplier's credit note", () => {
   });
 
   it("a credit not tied to an invoice waits as supplier credit, then is used on an invoice", async () => {
-    const cn = await createSupplierCreditNote(userId, { supplierId, supplierCreditNoteNo: "CN-8", creditDate: "2026-12-10", note: "Rebate on late delivery", lines: [{ description: "Rebate", accountCode: "6100", quantity: 1, unitPrice: 30 }] });
+    const cn = await createSupplierCreditNote(userId, { supplierId, supplierCreditNoteNo: "CN-8", creditDate: "2026-12-10", note: "Rebate on late delivery", lines: [{ description: "Rebate", accountCode: "6240", quantity: 1, unitPrice: 30 }] });
     await postSupplierCreditNote(cn.id, userId);
-    expect(await bal("6100")).toBe(-30);
+    expect(await bal("6240")).toBe(-30);
     const row = (await reconcilePayables()).rows.find((x) => x.supplierId === supplierId)!;
     expect(row.unappliedCreditSen).toBe(3000);
     await expectNil();
@@ -222,7 +222,7 @@ describe("returning goods to a supplier and the supplier's credit note", () => {
   });
 
   it("a refund received on a credit note posts Dr bank, Cr payables", async () => {
-    const cn = await createSupplierCreditNote(userId, { supplierId, supplierCreditNoteNo: "CN-9", creditDate: "2026-12-10", lines: [{ description: "Overcharge on courier", accountCode: "6100", quantity: 1, unitPrice: 50 }] });
+    const cn = await createSupplierCreditNote(userId, { supplierId, supplierCreditNoteNo: "CN-9", creditDate: "2026-12-10", lines: [{ description: "Overcharge on courier", accountCode: "6240", quantity: 1, unitPrice: 50 }] });
     await postSupplierCreditNote(cn.id, userId);
     const bankBefore = await bal("1010");
     await refundSupplierCredit(userId, cn.id, { date: "2026-12-11", bankAccountId, amount: 50, reference: "IBG 1234" });
@@ -233,7 +233,7 @@ describe("returning goods to a supplier and the supplier's credit note", () => {
   });
 
   it("a credit note can be voided until it is used, and credit notes cannot reach stock, payables or fixed assets", async () => {
-    const cn = await createSupplierCreditNote(userId, { supplierId, supplierCreditNoteNo: "CN-10", creditDate: "2026-12-10", lines: [{ description: "Keyed twice", accountCode: "6100", quantity: 1, unitPrice: 20 }] });
+    const cn = await createSupplierCreditNote(userId, { supplierId, supplierCreditNoteNo: "CN-10", creditDate: "2026-12-10", lines: [{ description: "Keyed twice", accountCode: "6240", quantity: 1, unitPrice: 20 }] });
     await postSupplierCreditNote(cn.id, userId);
     await voidSupplierCreditNote(cn.id, userId, "Duplicate of CN-9");
     expect((await credit(cn.id)).status).toBe("void");
@@ -267,7 +267,7 @@ describe("voiding a supplier payment", () => {
   });
 
   it("reverses the exchange difference a settling payment posted", async () => {
-    const usd = await createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-1", invoiceDate: "2026-12-07", currency: "USD", exchangeRate: 4.7, lines: [{ description: "Lace", accountCode: "6990", quantity: 1, unitPrice: 100 }] });
+    const usd = await createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-1", invoiceDate: "2026-12-07", currency: "USD", exchangeRate: 4.7, lines: [{ description: "Lace", accountCode: "6690", quantity: 1, unitPrice: 100 }] });
     await postSupplierInvoice(usd.id, userId);
     const pay = await createSupplierPayment(userId, { supplierId: usdSupplierId, paymentDate: "2026-12-09", bankAccountId, amount: 465, allocations: [{ supplierInvoiceId: usd.id, amount: 465, settle: true }] });
     expect([await bal("4910"), (await invoice(usd.id)).status]).toEqual([-5, "paid"]);
@@ -305,9 +305,9 @@ describe("returns from a Shopify location in mirror mode", () => {
     expect(rec.items.map((i) => i.amountSen)).toEqual([-6000]);
     expect(rec.status).toBe("nil");
     currentLevels = levels({ [ITEM_XS]: 6, [ITEM_S]: 5 }, "2026-12-14T06:00:00Z");
-    const shrinkBefore = await bal("5010");
+    const shrinkBefore = await bal("5060");
     await syncInventory({ trigger: "manual" });
-    expect(await bal("5010")).toBe(shrinkBefore);
+    expect(await bal("5060")).toBe(shrinkBefore);
     const [mv] = await db().select().from(schema.stockMovements).where(and(eq(schema.stockMovements.referenceType, "purchase_return"), eq(schema.stockMovements.referenceId, ret.id)));
     expect([mv.movementType, mv.quantity]).toEqual(["purchase_return", -1]);
     rec = await reconcileInventory();
@@ -318,17 +318,17 @@ describe("returns from a Shopify location in mirror mode", () => {
 
 describe("exchange rates on purchasing documents are entered, never assumed", () => {
   it("refuses a foreign-currency order, invoice or credit note without its rate, and an MYR one at any rate but 1", async () => {
-    const line = { description: "Lace", accountCode: "6990", quantity: 1, unitPrice: 100 };
+    const line = { description: "Lace", accountCode: "6690", quantity: 1, unitPrice: 100 };
     await expect(createPurchaseOrder(userId, { supplierId: usdSupplierId, orderDate: "2026-12-15", currency: "USD", exchangeRate: null, lines: [{ variantId: xs, quantity: 1, unitCost: 10 }] })).rejects.toThrow(
       /exchange rate from USD to MYR/,
     );
     await expect(createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-NORATE", invoiceDate: "2026-12-15", currency: "USD", lines: [line] })).rejects.toThrow(/exchange rate from USD to MYR/);
     await expect(createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "MYR-RATE", invoiceDate: "2026-12-15", currency: "MYR", exchangeRate: 4.2, lines: [line] })).rejects.toThrow(/must be 1/);
     // No invoice to take a rate from, and the supplier invoices in USD: the rate must be given.
-    await expect(createSupplierCreditNote(userId, { supplierId: usdSupplierId, supplierCreditNoteNo: "R-NORATE", creditDate: "2026-12-15", lines: [{ ...line, accountCode: "6100" }] })).rejects.toThrow(
+    await expect(createSupplierCreditNote(userId, { supplierId: usdSupplierId, supplierCreditNoteNo: "R-NORATE", creditDate: "2026-12-15", lines: [{ ...line, accountCode: "6240" }] })).rejects.toThrow(
       /exchange rate from USD to MYR/,
     );
-    const cn = await createSupplierCreditNote(userId, { supplierId: usdSupplierId, supplierCreditNoteNo: "R-RATE", creditDate: "2026-12-15", exchangeRate: 4.5, lines: [{ ...line, accountCode: "6100" }] });
+    const cn = await createSupplierCreditNote(userId, { supplierId: usdSupplierId, supplierCreditNoteNo: "R-RATE", creditDate: "2026-12-15", exchangeRate: 4.5, lines: [{ ...line, accountCode: "6240" }] });
     expect([cn.currency, cn.exchangeRate, cn.totalMyr]).toEqual(["USD", "4.500000", "450.00"]);
     await voidSupplierCreditNote(cn.id, userId, "test only");
     await expectNil();

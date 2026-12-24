@@ -162,7 +162,7 @@ describe("Purchase to pay", () => {
   it("stock adjustments post shrinkage at average cost", async () => {
     const adj = await createAdjustment(userId, { warehouseId, reason: "write_off", lines: [{ variantId: vA, quantity: 1 }] });
     await postAdjustment(adj.id, userId);
-    expect(await bal("5010")).toBe(115);
+    expect(await bal("5060")).toBe(115);
     expect(await bal("1200")).toBe(1610);
   });
 });
@@ -171,11 +171,11 @@ describe("Accounting operations", () => {
   it("expenses post to their category account and can be voided", async () => {
     const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Advertising"));
     const e = await createExpense(userId, { expenseDate: "2026-12-12", categoryId: cat.id, description: "Meta ads", amount: 300, paymentMethod: "bank", bankAccountId });
-    expect(await bal("6000")).toBe(300);
+    expect(await bal("6410")).toBe(300);
     const pl = await profitAndLoss({ start: "2026-12-01", end: "2026-12-31" });
     expect(pl.totalMarketing).toBe(300);
     await voidExpense(e.id, userId, "Duplicate");
-    expect(await bal("6000")).toBe(0);
+    expect(await bal("6410")).toBe(0);
     await createExpense(userId, { expenseDate: "2026-12-12", categoryId: cat.id, description: "Meta ads", amount: 300, paymentMethod: "bank", bankAccountId });
   });
 
@@ -202,7 +202,7 @@ describe("Accounting operations", () => {
     expect(suggestions.size).toBe(3);
     for (const [statementId, cands] of suggestions) await matchStatementLine(userId, statementId, cands[0].journal_line_id);
     const [charge] = await db().select().from(schema.bankStatementLines).where(eq(schema.bankStatementLines.description, "SERVICE CHARGE"));
-    await bookStatementLine(userId, charge.id, { description: "Bank charge", lines: [{ accountCode: "6800", amount: -1 }] });
+    await bookStatementLine(userId, charge.id, { description: "Bank charge", lines: [{ accountCode: "6610", amount: -1 }] });
     const sum = await reconciliationSummary(bankAccountId, "2026-12-31");
     expect(sum).toMatchObject({ ledgerBalance: 3199, statementBalance: 3199, unmatchedStatementLines: 0, unmatchedLedgerLines: 0 });
   });
@@ -221,13 +221,13 @@ describe("Accounting operations", () => {
     await expect(createAccount(userId, { code: "6720", name: "Studio hire", group: "expense:bank" })).rejects.toThrow();
     const acc = await createAccount(userId, { code: "6720", name: "Studio hire", group: "expense:opex" });
     expect(acc).toMatchObject({ type: "expense", subtype: "opex", cashFlowCategory: "operating" });
-    const [sys] = await db().select().from(schema.accounts).where(eq(schema.accounts.code, "6000"));
+    const [sys] = await db().select().from(schema.accounts).where(eq(schema.accounts.code, "6610"));
     await expect(updateAccount(userId, sys.id, { isActive: false })).rejects.toThrow(/System accounts/);
-    await expect(updateAccount(userId, sys.id, { subtype: "opex" })).rejects.toThrow(/System accounts/);
-    await updateAccount(userId, sys.id, { name: "Paid advertising" });
+    await expect(updateAccount(userId, sys.id, { subtype: "marketing" })).rejects.toThrow(/System accounts/);
+    await updateAccount(userId, sys.id, { name: "Bank and card charges" });
     await createManualJournal(userId, { date: "2026-12-02", description: "Studio deposit", lines: [{ accountCode: "6720", debit: 50 }, { accountCode: "1010", credit: 50 }] });
     await expect(updateAccount(userId, acc.id, { isActive: false })).rejects.toThrow(/balance/);
-    await createManualJournal(userId, { date: "2026-12-03", description: "Reclassify", lines: [{ accountCode: "6990", debit: 50 }, { accountCode: "6720", credit: 50 }] });
+    await createManualJournal(userId, { date: "2026-12-03", description: "Reclassify", lines: [{ accountCode: "6690", debit: 50 }, { accountCode: "6720", credit: 50 }] });
     expect((await updateAccount(userId, acc.id, { isActive: false })).isActive).toBe(false);
   });
 

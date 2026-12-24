@@ -244,7 +244,7 @@ export default async function HrSetupPage({ searchParams }: { searchParams: Sear
               <details>
                 <summary className="cursor-pointer text-[13px] font-semibold text-ink">Add a pay item</summary>
                 <div className="mt-4">
-                  <EntityForm url="/api/hr/pay-item-types" submitLabel="Add pay item" fields={payItemFields} initial={{ kind: "earning", pcb: "normal", epf: true, socso: true, eis: true, hrd: true, isActive: true, accountCode: "6500" }} />
+                  <EntityForm url="/api/hr/pay-item-types" submitLabel="Add pay item" fields={payItemFields} initial={{ kind: "earning", pcb: "normal", epf: true, socso: true, eis: true, hrd: true, isActive: true, accountCode: "6010" }} />
                 </div>
               </details>
             </CardBody>

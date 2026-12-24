@@ -148,6 +148,13 @@
       "when": 1798080291804,
       "tag": "0020_withholding_tax",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798200000000,
+      "tag": "0021_expense_chart",
+      "breakpoints": true
     }
   ]
 }

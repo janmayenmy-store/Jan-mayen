@@ -221,17 +221,17 @@ describe("Accounting engine validation", () => {
     ]);
     expect([await bal("1200"), await bal("2100"), await bal("2000")]).toEqual([4000, 0, -2000]);
     // The same supplier invoice number cannot be entered twice (checked in the service; a unique index backs it up).
-    await expect(createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-0091", invoiceDate: "2026-12-09", lines: [{ description: "Dup", accountCode: "6990", quantity: 1, unitPrice: 1 }] })).rejects.toThrow(
+    await expect(createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-0091", invoiceDate: "2026-12-09", lines: [{ description: "Dup", accountCode: "6690", quantity: 1, unitPrice: 1 }] })).rejects.toThrow(
       /already recorded as SI-/,
     );
   });
 
   it("Test 5: RM 1,500 rent paid from the bank debits rental expense", async () => {
-    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Rental"));
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Rent"));
     const e = await createExpense(userId, { expenseDate: "2026-12-10", categoryId: cat.id, description: "Studio rent, December", amount: 1500, paymentMethod: "bank", bankAccountId });
     expect(await posted("expense", e.id, "main")).toEqual([
       ["1010", 0, 1500],
-      ["6600", 1500, 0],
+      ["6110", 1500, 0],
     ]);
   });
 
@@ -245,7 +245,7 @@ describe("Accounting engine validation", () => {
     // RM 6,000 over 60 months, nil residual = RM 100 a month, worked out by the system.
     const run = await runDepreciation(userId, "2026-12");
     expect(run.total).toBe("100.00");
-    expect([await bal("1500"), await bal("1510"), await bal("6900")]).toEqual([6000, -100, 100]);
+    expect([await bal("1500"), await bal("1510"), await bal("6640")]).toEqual([6000, -100, 100]);
   });
 
   it("Test 7: trial balance, balance sheet, retained earnings and subledgers reconcile", async () => {
@@ -289,7 +289,7 @@ describe("Accounting engine validation", () => {
     expect(suggestions.size).toBe(3);
     for (const [statementId, matches] of suggestions) await matchStatementLine(userId, statementId, matches[0].journal_line_id);
     const [charge] = await db().select().from(schema.bankStatementLines).where(eq(schema.bankStatementLines.status, "unmatched"));
-    await bookStatementLine(userId, charge.id, { description: "Bank service charge", lines: [{ accountCode: "6800", amount: -12 }] });
+    await bookStatementLine(userId, charge.id, { description: "Bank service charge", lines: [{ accountCode: "6610", amount: -12 }] });
 
     const rec = await reconciliationSummary(bankAccountId, "2026-12-31");
     expect(rec.statementBalance).toBe(9488);

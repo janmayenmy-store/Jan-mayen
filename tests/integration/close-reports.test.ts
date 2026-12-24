@@ -133,14 +133,14 @@ beforeAll(async () => {
     ],
     grnB.id,
   );
-  const invC = await invoice(courier, "CR-9", "2026-09-15", "2026-10-15", [{ description: "September deliveries", accountCode: "6100", quantity: 1, unitPrice: 200 }]);
-  invV = await invoice(courier, "CR-10", "2026-10-12", "2026-11-11", [{ description: "Keyed in error", accountCode: "6100", quantity: 1, unitPrice: 80 }]);
-  const cn = await createSupplierCreditNote(userId, { supplierId: tex, supplierCreditNoteNo: "TX-CN1", creditDate: "2026-10-25", note: "Late delivery rebate", lines: [{ description: "Rebate", accountCode: "6100", quantity: 1, unitPrice: 50 }] });
+  const invC = await invoice(courier, "CR-9", "2026-09-15", "2026-10-15", [{ description: "September deliveries", accountCode: "6240", quantity: 1, unitPrice: 200 }]);
+  invV = await invoice(courier, "CR-10", "2026-10-12", "2026-11-11", [{ description: "Keyed in error", accountCode: "6240", quantity: 1, unitPrice: 80 }]);
+  const cn = await createSupplierCreditNote(userId, { supplierId: tex, supplierCreditNoteNo: "TX-CN1", creditDate: "2026-10-25", note: "Late delivery rebate", lines: [{ description: "Rebate", accountCode: "6240", quantity: 1, unitPrice: 50 }] });
   await postSupplierCreditNote(cn.id, userId);
   ({ id: courierPaymentId } = await createSupplierPayment(userId, { supplierId: courier, paymentDate: "2026-10-10", bankAccountId, amount: 250, allocations: [{ supplierInvoiceId: invC, amount: 200 }] }));
   ({ id: texPaymentId } = await createSupplierPayment(userId, { supplierId: tex, paymentDate: "2026-10-30", bankAccountId, amount: 200, allocations: [{ supplierInvoiceId: invA, amount: 200 }] }));
   await createManualJournal(userId, { date: "2026-10-28", description: "Consulting income", lines: [{ accountCode: "1010", debit: 300 }, { accountCode: "4900", credit: 300 }] });
-  const wrong = await createManualJournal(userId, { date: "2026-10-15", description: "Rent keyed to the wrong account", lines: [{ accountCode: "6600", debit: 99 }, { accountCode: "1010", credit: 99 }] });
+  const wrong = await createManualJournal(userId, { date: "2026-10-15", description: "Rent keyed to the wrong account", lines: [{ accountCode: "6110", debit: 99 }, { accountCode: "1010", credit: 99 }] });
   await reverseJournal(wrong!.id, userId, "Wrong account", "2026-10-15");
 
   await importBankStatement(
@@ -298,7 +298,7 @@ describe("bank reconciliation statement", () => {
 
   it("booking the charge clears it, and a balance typed in by hand replaces the imported one", async () => {
     const [charge] = await db().select().from(schema.bankStatementLines).where(eq(schema.bankStatementLines.description, "SERVICE CHARGE"));
-    await bookStatementLine(userId, charge.id, { description: "Bank charges", lines: [{ accountCode: "6800", amount: -5 }] });
+    await bookStatementLine(userId, charge.id, { description: "Bank charges", lines: [{ accountCode: "6610", amount: -5 }] });
     const r = await bankReconciliationStatement(bankAccountId, "2026-10-31");
     expect([r.onlyOnStatement.length, r.ledgerBalance, r.adjustedBank, r.difference]).toEqual([0, 19845, 19845, 0]);
     const typed = await bankReconciliationStatement(bankAccountId, "2026-10-31", 19700);

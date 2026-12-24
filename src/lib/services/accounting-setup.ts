@@ -134,6 +134,8 @@ export async function updateAccount(userId: string, id: string, raw: unknown) {
     }
     if (!Object.keys(patch).length) return acc;
     const [row] = await tx.update(schema.accounts).set(patch).where(eq(schema.accounts.id, id)).returning();
+    // Marketing spend follows the account, so its categories follow a change of statement group.
+    if (patch.subtype) await tx.update(schema.expenseCategories).set({ isMarketing: patch.subtype === "marketing" }).where(eq(schema.expenseCategories.accountId, id));
     clearAccountCache();
     await audit({ userId, action: "accounting.account.update", entityType: "account", entityId: id, summary: `${acc.code} ${row.name}`, before: acc, after: row }, tx);
     return row;

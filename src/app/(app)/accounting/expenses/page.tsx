@@ -48,6 +48,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ExportLinks href={`/api/accounting/expenses/export?${qs}`} />
+          <LinkButton href="/accounting/expense-categories">Categories</LinkButton>
           {manage && (
             <LinkButton href="/accounting/expenses/new" variant="primary">
               <Plus size={15} aria-hidden /> Record expense
@@ -141,8 +142,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
   );
 }
 
-function hrefForCategory(categories: { value: string; label: string }[], name: string, qs: string) {
-  const id = categories.find((c) => c.label.startsWith(`${name} (`))?.value;
+function hrefForCategory(categories: { value: string; name: string }[], name: string, qs: string) {
+  const id = categories.find((c) => c.name === name)?.value;
   if (!id) return undefined;
   const p = new URLSearchParams(qs);
   p.set("category", id);

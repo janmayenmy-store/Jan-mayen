@@ -13,6 +13,7 @@
 import { and, asc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema, type DbOrTx, type Tx } from "@/lib/db";
+import { ACC } from "@/lib/db/seed-data";
 import { audit } from "@/lib/audit";
 import { DomainError } from "@/lib/errors";
 import { fromSen, toSen } from "@/lib/money";
@@ -523,8 +524,9 @@ export async function updateItem(userId: string, runId: string, itemId: string, 
 /* ───────────── Approval & ledger ───────────── */
 
 export const PAYROLL_ACCOUNTS = {
-  employerContributions: "6510",
-  hrdExpense: "6520",
+  employerEpf: ACC.employerEpf,
+  employerSocsoEis: ACC.employerSocsoEis,
+  hrdExpense: ACC.hrdLevy,
   salariesPayable: "2310",
   epf: "2320",
   socso: "2330",
@@ -545,7 +547,8 @@ export async function accrualLines(tx: DbOrTx, runId: string) {
       if (l.kind === "earning") add(l.accountCode, toSen(l.amount));
       else if (l.kind === "deduction") add(l.accountCode, -toSen(l.amount));
     }
-    add(PAYROLL_ACCOUNTS.employerContributions, toSen(it.epfEmployer) + toSen(it.socsoEmployer) + toSen(it.eisEmployer));
+    add(PAYROLL_ACCOUNTS.employerEpf, toSen(it.epfEmployer));
+    add(PAYROLL_ACCOUNTS.employerSocsoEis, toSen(it.socsoEmployer) + toSen(it.eisEmployer));
     add(PAYROLL_ACCOUNTS.hrdExpense, toSen(it.hrdLevy));
     add(PAYROLL_ACCOUNTS.salariesPayable, -toSen(it.netPay));
     add(PAYROLL_ACCOUNTS.epf, -(toSen(it.epfEmployee) + toSen(it.epfEmployer)));

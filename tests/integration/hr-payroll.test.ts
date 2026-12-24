@@ -193,8 +193,10 @@ describe("Payroll", () => {
     const sum = (k: keyof (typeof items)[number]) => items.reduce((a, i) => a + Number(i[k]), 0);
     expect(await bal("2310")).toBeCloseTo(-sum("netPay"), 2);
     expect(await bal("2320")).toBeCloseTo(-(sum("epfEmployee") + sum("epfEmployer")), 2);
-    expect(await bal("6500")).toBeCloseTo(sum("grossPay"), 2);
-    expect(await bal("6520")).toBeCloseTo(sum("hrdLevy"), 2);
+    expect((await bal("6010")) + (await bal("6020")) + (await bal("6030"))).toBeCloseTo(sum("grossPay"), 2);
+    expect(await bal("6040")).toBeCloseTo(sum("epfEmployer"), 2);
+    expect(await bal("6050")).toBeCloseTo(sum("socsoEmployer") + sum("eisEmployer"), 2);
+    expect(await bal("6060")).toBeCloseTo(sum("hrdLevy"), 2);
     const [{ dr, cr }] = (
       await db().execute<{ dr: string; cr: string }>(sql`SELECT SUM(debit) dr, SUM(credit) cr FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id WHERE je.source_type = 'payroll_run'`)
     ).rows;
@@ -203,7 +205,7 @@ describe("Payroll", () => {
   });
 
   it("brings approved claims and unpaid leave into October", async () => {
-    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Logistics"));
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Postage and courier"));
     const c = await createClaim(staffUserId, { employeeId: empA, expenseDate: "2026-10-02", categoryId: cat.id, description: "Courier for samples", amount: 45.5 }, { selfService: true });
     await decideClaim(approverId, c.id, "approved");
     const run = await createRun(adminId, { year: 2026, month: 10, payDate: "2026-10-28" });
@@ -249,9 +251,9 @@ describe("Payroll", () => {
   it("voids an approved October run and reverses its journal", async () => {
     await recalculateRun(adminId, octRunId);
     await approveRun(approverId, octRunId);
-    const before = await bal("6500");
+    const before = await bal("6010");
     await voidRun(approverId, octRunId, "Wrong bonus amount");
-    const after = await bal("6500");
+    const after = await bal("6010");
     expect(after).toBeLessThan(before);
     const [claim] = await db().select().from(schema.expenseClaims);
     expect(claim.payrollRunId).toBeNull();

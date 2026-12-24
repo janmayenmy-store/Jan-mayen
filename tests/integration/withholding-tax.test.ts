@@ -91,7 +91,7 @@ let cnInv: string;
 
 describe("on supplier invoices", () => {
   it("deducts the tax when the invoice is posted, so the supplier is owed the rest", async () => {
-    const inv = await createSupplierInvoice(userId, { supplierId: sgId, supplierInvoiceNo: "SG-100", invoiceDate: "2026-10-10", currency: "USD", exchangeRate: 4.5, lines: [{ description: "Design consultancy, Kuala Lumpur", accountCode: "6990", quantity: 1, unitPrice: 1000 }] });
+    const inv = await createSupplierInvoice(userId, { supplierId: sgId, supplierInvoiceNo: "SG-100", invoiceDate: "2026-10-10", currency: "USD", exchangeRate: 4.5, lines: [{ description: "Design consultancy, Kuala Lumpur", accountCode: "6690", quantity: 1, unitPrice: 1000 }] });
     sgInv = inv.id;
     await expect(setInvoiceWithholdings(userId, sgInv, [{ codeId: codes["109B"], baseMyr: 4500, ratePct: 5 }])).rejects.toThrow(/Say why 109B is withheld at 5%/);
     await expect(setInvoiceWithholdings(userId, sgInv, [{ codeId: codes["109B"], baseMyr: 9000 }])).rejects.toThrow(/more than the invoice/);
@@ -107,7 +107,7 @@ describe("on supplier invoices", () => {
   });
 
   it("withholds both parts of section 107A on the service portion only", async () => {
-    const inv = await createSupplierInvoice(userId, { supplierId: cnId, supplierInvoiceNo: "CN-200", invoiceDate: "2026-10-20", lines: [{ description: "Shop fit-out: materials RM 3,000, installation RM 2,000", accountCode: "6990", quantity: 1, unitPrice: 5000 }] });
+    const inv = await createSupplierInvoice(userId, { supplierId: cnId, supplierInvoiceNo: "CN-200", invoiceDate: "2026-10-20", lines: [{ description: "Shop fit-out: materials RM 3,000, installation RM 2,000", accountCode: "6690", quantity: 1, unitPrice: 5000 }] });
     cnInv = inv.id;
     await setInvoiceWithholdings(userId, cnInv, [
       { codeId: codes["107A-10"], baseMyr: 2000 },

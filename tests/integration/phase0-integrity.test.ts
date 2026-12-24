@@ -102,7 +102,7 @@ describe("C1: stock changed in Shopify reaches the ledger", () => {
     await syncInventory({ trigger: "manual" });
     expect((await inventoryValuation()).value).toBe(300);
     expect(await bal("1200")).toBe(300);
-    expect(await bal("5010")).toBe(180);
+    expect(await bal("5060")).toBe(180);
     expect((await reconcileInventory()).status).toBe("nil");
   });
 
@@ -111,7 +111,7 @@ describe("C1: stock changed in Shopify reaches the ledger", () => {
     expect(await bal("1200")).toBe(300);
     currentLevels = levels({ [ITEM_XS]: 2, [ITEM_S]: 4 }, "2026-12-05T06:00:00Z"); // one unit found, same day
     await syncInventory({ trigger: "manual" });
-    expect([await bal("1200"), await bal("5010")]).toEqual([360, 120]);
+    expect([await bal("1200"), await bal("5060")]).toEqual([360, 120]);
     const days = await db().execute<{ source_id: string; source_event: string }>(sql`SELECT source_id, source_event FROM journal_entries WHERE source_type = 'shopify_stock' ORDER BY created_at`);
     expect(days.rows.map((r) => r.source_id)).toEqual(["2026-12-05", "2026-12-05"]);
     expect(days.rows[1].source_event).toMatch(/^diff:adj:/);
@@ -121,18 +121,18 @@ describe("C1: stock changed in Shopify reaches the ledger", () => {
 
 describe("C2: payables subledger equals the ledger", () => {
   it("probe 2: an unpaid supplier expense becomes a supplier invoice, so payables and the subledger agree", async () => {
-    await expect(createExpense(userId, { expenseDate: "2026-12-06", categoryId: await categoryId("6110"), description: "Boxes", amount: 300, paymentMethod: "unpaid", supplierId })).rejects.toThrow(/supplier's invoice number/);
-    const exp = await createExpense(userId, { expenseDate: "2026-12-06", categoryId: await categoryId("6110"), description: "Boxes", amount: 300, paymentMethod: "unpaid", supplierId, reference: "PK-001" });
+    await expect(createExpense(userId, { expenseDate: "2026-12-06", categoryId: await categoryId("5050"), description: "Boxes", amount: 300, paymentMethod: "unpaid", supplierId })).rejects.toThrow(/supplier's invoice number/);
+    const exp = await createExpense(userId, { expenseDate: "2026-12-06", categoryId: await categoryId("5050"), description: "Boxes", amount: 300, paymentMethod: "unpaid", supplierId, reference: "PK-001" });
     expect(exp.supplierInvoiceId).toBeTruthy();
     const [inv] = await db().select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, exp.supplierInvoiceId!));
     expect([inv.status, inv.totalMyr, inv.supplierInvoiceNo]).toEqual(["posted", "300.00", "PK-001"]);
-    expect([await bal("6110"), await bal("2000")]).toEqual([300, -300]);
+    expect([await bal("5050"), await bal("2000")]).toEqual([300, -300]);
     const ap = await reconcilePayables();
     expect([ap.glSen, ap.subledgerSen, ap.status]).toEqual([30000, 30000, "nil"]);
   });
 
   it("voiding that expense voids its supplier invoice; the invoice cannot be voided on its own", async () => {
-    const exp = await createExpense(userId, { expenseDate: "2026-12-06", categoryId: await categoryId("6110"), description: "Tape", amount: 50, paymentMethod: "unpaid", supplierId, reference: "PK-002" });
+    const exp = await createExpense(userId, { expenseDate: "2026-12-06", categoryId: await categoryId("5050"), description: "Tape", amount: 50, paymentMethod: "unpaid", supplierId, reference: "PK-002" });
     await expect(voidSupplierInvoice(exp.supplierInvoiceId!, userId, "test")).rejects.toThrow(/void the expense instead/);
     await voidExpense(exp.id, userId, "Entered twice");
     const [inv] = await db().select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, exp.supplierInvoiceId!));
@@ -142,7 +142,7 @@ describe("C2: payables subledger equals the ledger", () => {
   });
 
   it("probe 3: a RM 600 payment with RM 400 allocated leaves RM 200 as supplier credit; allocating it later keeps nil", async () => {
-    const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-1000", invoiceDate: "2026-12-07", lines: [{ description: "Sewing", accountCode: "6990", quantity: 1, unitPrice: 1000 }] });
+    const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-1000", invoiceDate: "2026-12-07", lines: [{ description: "Sewing", accountCode: "6690", quantity: 1, unitPrice: 1000 }] });
     await postSupplierInvoice(inv.id, userId);
     const pay = await createSupplierPayment(userId, { supplierId, paymentDate: "2026-12-08", bankAccountId, amount: 600, allocations: [{ supplierInvoiceId: inv.id, amount: 400 }] });
     let row = await apRow(supplierId);
@@ -155,13 +155,13 @@ describe("C2: payables subledger equals the ledger", () => {
   });
 
   it("probe 5: a USD 100 invoice at 4.70 settled with RM 465 is closed and posts a RM 5 exchange gain", async () => {
-    const inv = await createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-1", invoiceDate: "2026-12-07", currency: "USD", exchangeRate: 4.7, lines: [{ description: "Lace", accountCode: "6990", quantity: 1, unitPrice: 100 }] });
+    const inv = await createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-1", invoiceDate: "2026-12-07", currency: "USD", exchangeRate: 4.7, lines: [{ description: "Lace", accountCode: "6690", quantity: 1, unitPrice: 100 }] });
     await postSupplierInvoice(inv.id, userId);
     await expect(createSupplierPayment(userId, { supplierId: usdSupplierId, paymentDate: "2026-12-09", bankAccountId, amount: 465, allocations: [{ supplierInvoiceId: inv.id, amount: 465 }] })).resolves.toBeTruthy();
     // Without "settles in full", RM 5 would stay open (the audit finding); settle the rest of a second invoice.
     let [row] = await db().select().from(schema.supplierInvoices).where(eq(schema.supplierInvoices.id, inv.id));
     expect([row.status, row.amountPaidMyr]).toEqual(["partially_paid", "465.00"]);
-    const inv2 = await createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-2", invoiceDate: "2026-12-07", currency: "USD", exchangeRate: 4.7, lines: [{ description: "Lace", accountCode: "6990", quantity: 1, unitPrice: 100 }] });
+    const inv2 = await createSupplierInvoice(userId, { supplierId: usdSupplierId, supplierInvoiceNo: "USD-2", invoiceDate: "2026-12-07", currency: "USD", exchangeRate: 4.7, lines: [{ description: "Lace", accountCode: "6690", quantity: 1, unitPrice: 100 }] });
     await postSupplierInvoice(inv2.id, userId);
     await expect(createSupplierPayment(userId, { supplierId: usdSupplierId, paymentDate: "2026-12-09", bankAccountId, amount: 300, allocations: [{ supplierInvoiceId: inv2.id, amount: 300, settle: true }] })).rejects.toThrow(/exchange difference/);
     await createSupplierPayment(userId, { supplierId: usdSupplierId, paymentDate: "2026-12-09", bankAccountId, amount: 465, allocations: [{ supplierInvoiceId: inv2.id, amount: 465, settle: true }] });
@@ -181,7 +181,7 @@ describe("C2: payables subledger equals the ledger", () => {
   });
 
   it("probe 6: a part-paid supplier invoice still cannot be voided", async () => {
-    const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-1001", invoiceDate: "2026-12-07", lines: [{ description: "Sewing", accountCode: "6990", quantity: 1, unitPrice: 100 }] });
+    const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: "ET-1001", invoiceDate: "2026-12-07", lines: [{ description: "Sewing", accountCode: "6690", quantity: 1, unitPrice: 100 }] });
     await postSupplierInvoice(inv.id, userId);
     await createSupplierPayment(userId, { supplierId, paymentDate: "2026-12-08", bankAccountId, amount: 10, allocations: [{ supplierInvoiceId: inv.id, amount: 10 }] });
     await expect(voidSupplierInvoice(inv.id, userId, "test")).rejects.toThrow(/payments allocated/);
@@ -196,12 +196,12 @@ describe("C2: payables subledger equals the ledger", () => {
   it("an unpaid supplier expense recorded the old way is converted to a supplier invoice without a new entry", async () => {
     // Simulate a pre-Phase-0 expense: its entry credited 2000 directly. Recreate it the way the old code did,
     // with the control-account trigger off for this one insert (the owner role can do this; the app role cannot).
-    const catId = await categoryId("6700");
+    const catId = await categoryId("6210");
     const [exp] = await db().insert(schema.expenses).values({ expenseNo: "EXP-OLD-1", expenseDate: "2026-11-30", categoryId: catId, description: "Old utilities bill", amount: "120.00", taxAmount: "0", total: "120.00", paymentMethod: "unpaid", supplierId, createdBy: userId }).returning();
     const { postEntry } = await import("@/lib/services/ledger");
     await db().execute(sql`ALTER TABLE journal_lines DISABLE TRIGGER journal_lines_control_accounts`);
     try {
-      await db().transaction((tx) => postEntry(tx, { date: "2026-12-02", description: "EXP-OLD-1", sourceType: "expense", sourceId: exp.id, lines: [{ account: "6700", debit: 12000, supplierId }, { account: "2000", credit: 12000, supplierId }], userId }));
+      await db().transaction((tx) => postEntry(tx, { date: "2026-12-02", description: "EXP-OLD-1", sourceType: "expense", sourceId: exp.id, lines: [{ account: "6210", debit: 12000, supplierId }, { account: "2000", credit: 12000, supplierId }], userId }));
     } finally {
       await db().execute(sql`ALTER TABLE journal_lines ENABLE TRIGGER journal_lines_control_accounts`);
     }
@@ -223,11 +223,11 @@ describe("C2: payables subledger equals the ledger", () => {
 describe("C2: manual journals and bank lines cannot bypass the subledgers (probe 4)", () => {
   it("inventory and GRNI cannot be journalled", async () => {
     await expect(createManualJournal(userId, { date: "2026-12-10", description: "Stock", lines: [{ accountCode: "1200", debit: 50 }, { accountCode: "3900", credit: 50 }] })).rejects.toThrow(/stock documents/);
-    await expect(createManualJournal(userId, { date: "2026-12-10", description: "GRNI", lines: [{ accountCode: "2100", debit: 50 }, { accountCode: "6990", credit: 50 }] })).rejects.toThrow(/supplier's invoice/);
+    await expect(createManualJournal(userId, { date: "2026-12-10", description: "GRNI", lines: [{ accountCode: "2100", debit: 50 }, { accountCode: "6690", credit: 50 }] })).rejects.toThrow(/supplier's invoice/);
   });
 
   it("a payables line needs the supplier and a reason, and then reconciles", async () => {
-    const lines = [{ accountCode: "6990", debit: 80 }, { accountCode: "2000", credit: 80 }];
+    const lines = [{ accountCode: "6690", debit: 80 }, { accountCode: "2000", credit: 80 }];
     await expect(createManualJournal(userId, { date: "2026-12-10", description: "Opening AP", lines })).rejects.toThrow(/Name the supplier/);
     await expect(createManualJournal(userId, { date: "2026-12-10", description: "Opening AP", lines: [lines[0], { ...lines[1], supplierId }] })).rejects.toThrow(/Explain why/);
     const je = await createManualJournal(userId, { date: "2026-12-10", description: "Opening AP", lines: [lines[0], { ...lines[1], supplierId }], controlReason: "Balance brought forward from the old system" });

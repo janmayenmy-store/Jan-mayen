@@ -302,7 +302,7 @@ export default async function FixedAssetsPage({ searchParams }: { searchParams: 
                   url="/api/accounting/assets/categories"
                   submitLabel="Add category"
                   columns={2}
-                  initial={{ costAccountCode: "1500", accumulatedAccountCode: "1510", expenseAccountCode: "6900", defaultLifeMonths: 60 }}
+                  initial={{ costAccountCode: "1500", accumulatedAccountCode: "1510", expenseAccountCode: "6640", defaultLifeMonths: 60 }}
                   fields={[
                     { name: "name", label: "Name", required: true, placeholder: "e.g. Motor vehicles" },
                     { name: "costAccountCode", label: "Cost account", type: "select", required: true, options: fixedAccounts },

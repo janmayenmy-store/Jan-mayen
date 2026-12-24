@@ -76,8 +76,8 @@ beforeAll(async () => {
 
   await jn("2024-01-02", "Partners' capital", "1010", "3000", 100000);
   await jn("2024-06-30", "Other income", "1010", "4900", 50000);
-  await jn("2024-07-31", "Rent", "6600", "1010", 12000);
-  await jn("2024-08-15", "Entertainment", "6990", "1010", 1000);
+  await jn("2024-07-31", "Rent", "6110", "1010", 12000);
+  await jn("2024-08-15", "Entertainment", "6690", "1010", 1000);
   await jn("2024-12-31", "Tax provision", "7000", "2300", 2000);
   asset.E = (
     await createAsset(fm, { name: "Cutting table", categoryId: office, acquisitionDate: "2023-05-01", cost: 4000, usefulLifeMonths: 60, funding: "opening", openingDate: "2024-01-01", openingAccumulated: 600, openingThrough: "2024-02" })
@@ -88,7 +88,7 @@ beforeAll(async () => {
   for (let m = 3; m <= 12; m++) await runDepreciation(fm, `2024-${String(m).padStart(2, "0")}`);
 
   await jn("2025-03-01", "Other income", "1010", "4900", 1000);
-  await jn("2025-04-01", "Rent", "6600", "1010", 5000);
+  await jn("2025-04-01", "Rent", "6110", "1010", 5000);
   await disposeAsset(fm, asset.C, { date: "2025-06-30", proceeds: 1200, bankAccountId });
   await disposeAsset(fm, asset.A, { date: "2025-09-30", proceeds: 9000, bankAccountId });
   await createPartner(fm, { name: "Aina", profitSharePct: 100, joinedOn: "2024-01-01" });
@@ -127,7 +127,7 @@ describe("the first computation (FY2024)", () => {
   it("lists everything missing before it can be finalised", async () => {
     const c = await taxComputation("2024-12-31");
     const blocks = c.issues.filter((i) => i.level === "block").map((i) => i.message);
-    expect(blocks.some((m) => /tax treatment of 3 account\(s\).*4900 Other Income.*6600 Rental.*6990 Miscellaneous/.test(m))).toBe(true);
+    expect(blocks.some((m) => /tax treatment of 3 account\(s\).*4900 Other Income.*6110 Rent.*6690 Miscellaneous/.test(m))).toBe(true);
     expect(blocks.some((m) => /capital allowance rates for the asset categories (Office equipment, Computers|Computers & IT equipment, Office)/.test(m))).toBe(true);
     expect(blocks.some((m) => /residual expenditure brought forward .* for FA-/.test(m))).toBe(true);
     expect(blocks.some((m) => /first tax computation in the ERP/.test(m))).toBe(true);
@@ -138,7 +138,7 @@ describe("the first computation (FY2024)", () => {
 
   it("validates treatments and asset values", async () => {
     await expect(saveAccountTreatments(fm, [{ accountCode: "4900", treatment: "deductible" }])).rejects.toThrow(/taxable or not taxable/);
-    await expect(saveAccountTreatments(fm, [{ accountCode: "6990", treatment: "partly_deductible", deductiblePct: 100 }])).rejects.toThrow(/between 0% and 100%/);
+    await expect(saveAccountTreatments(fm, [{ accountCode: "6690", treatment: "partly_deductible", deductiblePct: 100 }])).rejects.toThrow(/between 0% and 100%/);
     await expect(saveAccountTreatments(fm, [{ accountCode: "7000", treatment: "not_deductible" }])).rejects.toThrow(/adds it back itself/);
     await expect(saveAccountTreatments(fm, [{ accountCode: "1010", treatment: "deductible" }])).rejects.toThrow(/not an income or expense account/);
     await expect(saveAssetTax(fm, asset.E, { taxResidualBf: 5000, taxSmallValue: false })).rejects.toThrow(/more than the asset's cost/);
@@ -148,8 +148,8 @@ describe("the first computation (FY2024)", () => {
   it("works out adjusted income, allowances, losses and tax", async () => {
     const r1 = await saveAccountTreatments(fm, [
       { accountCode: "4900", treatment: "taxable" },
-      { accountCode: "6600", treatment: "deductible" },
-      { accountCode: "6990", treatment: "partly_deductible", deductiblePct: 50, note: "Entertainment of clients" },
+      { accountCode: "6110", treatment: "deductible" },
+      { accountCode: "6690", treatment: "partly_deductible", deductiblePct: 50, note: "Entertainment of clients" },
     ]);
     expect(r1.changed).toBe(3);
     expect((await saveAccountTreatments(fm, [{ accountCode: "4900", treatment: "taxable" }])).changed).toBe(0);
@@ -170,12 +170,12 @@ describe("the first computation (FY2024)", () => {
 
     const c = await taxComputation("2024-12-31");
     const r = c.result;
-    const dep = -((await accountBalances(db(), { from: "2024-01-01", to: "2024-12-31", codes: ["6900"] }))[0].netSen / 100);
+    const dep = -((await accountBalances(db(), { from: "2024-01-01", to: "2024-12-31", codes: ["6640"] }))[0].netSen / 100);
     expect(dep).toBeLessThan(0);
     expect(r.profit).toBeCloseTo(50000 - 12000 - 1000 - 2000 + dep, 2);
     expect(r.addBacks.map((a) => [a.code, a.basis, a.amount])).toEqual([
-      ["6900", "register", -dep],
-      ["6990", "treatment", 500],
+      ["6640", "register", -dep],
+      ["6690", "treatment", 500],
       ["7000", "tax_expense", 2000],
       [null, "manual", 100],
     ]);

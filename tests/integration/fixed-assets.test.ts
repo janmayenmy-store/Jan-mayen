@@ -93,9 +93,9 @@ describe("audit test 6: equipment RM 6,000 over 5 years", () => {
     expect((await previewDepreciation("2026-09")).total).toBe("100.00");
     const sep = await runDepreciation(userId, "2026-09");
     expect([sep.total, sep.assets]).toEqual(["100.00", 1]);
-    expect(await entryLines("depreciation", sep.runId)).toEqual(["1510 Cr 100", "6900 Dr 100"]);
+    expect(await entryLines("depreciation", sep.runId)).toEqual(["1510 Cr 100", "6640 Dr 100"]);
     await runDepreciation(userId, "2026-10");
-    expect([await bal("6900"), await bal("1510"), await bal("1500")]).toEqual([200, -200, 6000]);
+    expect([await bal("6640"), await bal("1510"), await bal("1500")]).toEqual([200, -200, 6000]);
     const d = await assetDetail(assetId);
     expect([d!.accumulated, d!.nbv, d!.schedule.length]).toEqual(["200.00", "5800.00", 60]);
     expect(d!.schedule.slice(0, 3).map((s) => [s.period, s.charge, s.charged])).toEqual([
@@ -151,7 +151,7 @@ describe("registering assets bought on supplier invoices", () => {
       invoiceDate: "2026-10-05",
       lines: [
         { description: "Laptop", accountCode: "1500", quantity: 1, unitPrice: 4000, taxAmount: 0 },
-        { description: "Setup fee", accountCode: "6310", quantity: 1, unitPrice: 200, taxAmount: 0 },
+        { description: "Setup fee", accountCode: "6230", quantity: 1, unitPrice: 200, taxAmount: 0 },
       ],
     });
     invId = inv.id;
@@ -166,7 +166,7 @@ describe("registering assets bought on supplier invoices", () => {
   it("refuses the wrong category's account, then registers the line without a second ledger entry", async () => {
     const [cat] = await db().insert(schema.accounts).values({ code: "1520", name: "Motor Vehicles", type: "asset", subtype: "fixed_asset", cashFlowCategory: "investing" }).returning();
     await db().insert(schema.accounts).values({ code: "1530", name: "Accumulated Depreciation — Motor Vehicles", type: "asset", subtype: "fixed_asset", cashFlowCategory: "investing" });
-    const vehicles = await createAssetCategory(userId, { name: "Motor vehicles", costAccountCode: cat.code, accumulatedAccountCode: "1530", expenseAccountCode: "6900", defaultLifeMonths: 60 });
+    const vehicles = await createAssetCategory(userId, { name: "Motor vehicles", costAccountCode: cat.code, accumulatedAccountCode: "1530", expenseAccountCode: "6640", defaultLifeMonths: 60 });
     await expect(createAsset(userId, { name: "Laptop", categoryId: vehicles.id, acquisitionDate: "", funding: "supplier_invoice", supplierInvoiceLineId: lineId })).rejects.toThrow(/posted to account 1500/);
     const before = await db().select({ n: sql<number>`count(*)::int` }).from(schema.journalEntries);
     const a = await createAsset(userId, { name: "Laptop", categoryId: itCat, acquisitionDate: "", funding: "supplier_invoice", supplierInvoiceLineId: lineId });
@@ -221,12 +221,12 @@ describe("fixed-asset accounts follow the register", () => {
     try {
       await db().transaction(async (tx) => {
         const [e] = await tx.insert(schema.journalEntries).values({ entryNo: "T-FA-2", entryDate: "2026-08-01", description: "Legacy equipment", sourceType: "manual", sourceId: "T-FA-2" }).returning();
-        const ids = await tx.select({ id: schema.accounts.id, code: schema.accounts.code }).from(schema.accounts).where(sql`code IN ('1500', '1510', '6900', '1010')`);
+        const ids = await tx.select({ id: schema.accounts.id, code: schema.accounts.code }).from(schema.accounts).where(sql`code IN ('1500', '1510', '6640', '1010')`);
         const id = (c: string) => ids.find((i) => i.code === c)!.id;
         await tx.insert(schema.journalLines).values([
           { journalEntryId: e.id, accountId: id("1500"), debit: "1200", credit: "0" },
           { journalEntryId: e.id, accountId: id("1010"), debit: "0", credit: "1200" },
-          { journalEntryId: e.id, accountId: id("6900"), debit: "100", credit: "0" },
+          { journalEntryId: e.id, accountId: id("6640"), debit: "100", credit: "0" },
           { journalEntryId: e.id, accountId: id("1510"), debit: "0", credit: "100" },
         ]);
       });
@@ -270,7 +270,7 @@ describe("disposal", () => {
     const [sm] = await db().select().from(schema.fixedAssets).where(eq(schema.fixedAssets.name, "Sewing machine"));
     const r = await disposeAsset(userId, sm.id, { date: "2026-12-15", proceeds: 5800, bankAccountId, note: "Sold to a tailor" });
     expect([r.catchUp, r.nbv, r.gain]).toEqual(["100.00", "5600.00", "200.00"]);
-    expect(await entryLines("fixed_asset", sm.id, "disposal")).toEqual(["1010 Dr 5800", "1500 Cr 6000", "1510 Dr 400", "1510 Cr 100", "4920 Cr 200", "6900 Dr 100"]);
+    expect(await entryLines("fixed_asset", sm.id, "disposal")).toEqual(["1010 Dr 5800", "1500 Cr 6000", "1510 Dr 400", "1510 Cr 100", "4920 Cr 200", "6640 Dr 100"]);
     await expectNil();
     await expect(disposeAsset(userId, sm.id, { date: "2026-12-16" })).rejects.toThrow(/disposed/);
     // December's run skips it: the disposal already charged its last month.

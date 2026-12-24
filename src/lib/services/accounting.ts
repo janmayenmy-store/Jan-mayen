@@ -53,12 +53,13 @@ export async function createExpenseTx(tx: Tx, userId: string, input: ExpenseInpu
   if (owedToSupplier && !input.reference?.trim()) throw new AccountingError("Enter the supplier's invoice number as the reference: an unpaid bill from a supplier is recorded as a supplier invoice");
   {
     const [cat] = await tx
-      .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code })
+      .select({ id: schema.expenseCategories.id, name: schema.expenseCategories.name, code: schema.accounts.code, isActive: schema.expenseCategories.isActive })
       .from(schema.expenseCategories)
       .innerJoin(schema.accounts, eq(schema.accounts.id, schema.expenseCategories.accountId))
       .where(eq(schema.expenseCategories.id, input.categoryId))
       .limit(1);
     if (!cat) throw new AccountingError("Expense category not found");
+    if (!cat.isActive) throw new AccountingError(`The category ${cat.name} is inactive. Choose another, or reactivate it under Accounting → Expense categories.`);
     if ((await fixedAssetCodes(tx, [cat.code])).length) throw new AccountingError(FIXED_ASSET_ACCOUNT_MESSAGE(cat.code));
     if (CONTROL_ACCOUNTS.includes(cat.code) && !(cat.code === ACC.grni && owedToSupplier)) {
       throw new AccountingError(

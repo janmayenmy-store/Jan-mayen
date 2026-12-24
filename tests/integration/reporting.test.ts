@@ -22,9 +22,9 @@ beforeAll(async () => {
   userId = u.id;
   await jn("2025-03-01", "Partners' capital", "1010", "3000", 10000);
   await jn("2025-06-15", "Consulting income", "1010", "4900", 3000);
-  await jn("2025-09-10", "Rent", "6600", "1010", 1000);
+  await jn("2025-09-10", "Rent", "6110", "1010", 1000);
   await jn("2026-02-01", "Consulting income", "1010", "4900", 500);
-  await jn("2026-03-01", "Rent", "6600", "1010", 200);
+  await jn("2026-03-01", "Rent", "6110", "1010", 200);
 });
 
 afterAll(async () => {
@@ -37,13 +37,13 @@ describe("trial balance on the reporting basis", () => {
   it("income and expense restart each year and the earlier year's profit sits in retained earnings", async () => {
     const dec = await trialBalance("2025-12-31");
     expect(row(dec.rows, "4900")?.credit).toBe(3000);
-    expect(row(dec.rows, "6600")?.debit).toBe(1000);
+    expect(row(dec.rows, "6110")?.debit).toBe(1000);
     expect(row(dec.rows, "3200")).toBeUndefined();
     expect(dec.balanced).toBe(true);
 
     const jan = await trialBalance("2026-01-01");
     expect(row(jan.rows, "3200")?.credit).toBe(2000);
-    expect([row(jan.rows, "4900")?.credit, row(jan.rows, "6600")?.debit]).toEqual([0, 0]);
+    expect([row(jan.rows, "4900")?.credit, row(jan.rows, "6110")?.debit]).toEqual([0, 0]);
     expect(jan.balanced).toBe(true);
   });
 
@@ -59,14 +59,14 @@ describe("trial balance on the reporting basis", () => {
     expect(r("3000")).toEqual([-10000, 0, 0, -10000]);
     expect(r("3200")).toEqual([-2000, 0, 0, -2000]);
     expect(r("4900")).toEqual([0, 0, 500, -500]);
-    expect(r("6600")).toEqual([0, 200, 0, 200]);
+    expect(r("6110")).toEqual([0, 200, 0, 200]);
     expect(tb.totals.openingDebitSen).toBe(1200000);
     expect(tb.totals.closingDebitSen).toBe(tb.totals.closingCreditSen);
 
     // Mid-year: income and expense open with the year to date.
     const mar = await trialBalanceMovements({ start: "2026-03-01", end: "2026-03-31" });
     expect(row(mar.rows, "4900")!.openingSen).toBe(-50000);
-    expect(row(mar.rows, "6600")!.debitSen).toBe(20000);
+    expect(row(mar.rows, "6110")!.debitSen).toBe(20000);
   });
 
   it("stops at the end of the financial year when the dates cross it", async () => {
@@ -102,14 +102,14 @@ describe("general ledger", () => {
     const tb = await closingBalances("2026-02-28");
     for (const a of gl.accounts) expect([a.code, a.closingSen]).toEqual([a.code, row(tb, a.code)?.netSen ?? 0]);
     expect(gl.accounts.reduce((s, a) => s + a.closingSen, 0)).toBe(0);
-    expect(gl.accounts.map((a) => a.code)).toEqual(["1010", "3000", "3200", "4900", "6600"]);
+    expect(gl.accounts.map((a) => a.code)).toEqual(["1010", "3000", "3200", "4900", "6110"]);
   });
 
   it("exports every account with opening and closing rows", async () => {
     const doc = await generalLedgerDoc({ from: "2026-01-01", to: "2026-03-31" });
     const rows = doc.sheets[0].rows;
     const headings = rows.filter((r) => r.kind === "heading").map((r) => String(r.description).slice(0, 4));
-    expect(headings).toEqual(["1010", "3000", "3200", "4900", "6600"]);
+    expect(headings).toEqual(["1010", "3000", "3200", "4900", "6110"]);
     const closing1010 = rows.find((r) => r.kind === "total" && String(r.description).endsWith("1010"));
     expect(closing1010?.balance).toBe(12300);
   });
@@ -128,7 +128,7 @@ describe("comparative columns", () => {
     const doc = await statementDoc("pl", { start: "2026-06-01", end: "2026-09-30" }, "last_year");
     const rows = doc.sheets[0].rows;
     const income = rows.find((r) => r.code === "4900")!;
-    const rent = rows.find((r) => r.code === "6600")!;
+    const rent = rows.find((r) => r.code === "6110")!;
     expect([income.amount, income.compare]).toEqual([0, 3000]);
     expect([rent.amount, rent.compare]).toEqual([0, -1000]);
     const net = rows.find((r) => r.section === "Net profit")!;

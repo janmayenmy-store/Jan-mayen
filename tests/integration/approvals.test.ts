@@ -45,7 +45,7 @@ beforeAll(async () => {
   fm = await user("finance_manager", "fm@example.com");
   dir = await user("director", "director@example.com");
   [{ id: bankId }] = await db().select().from(schema.bankAccounts).limit(1);
-  [{ id: rentalId }] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Rental"));
+  [{ id: rentalId }] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Rent"));
   [{ id: supplierId }] = await db().insert(schema.suppliers).values({ code: "APR1", name: "Example Packaging Sdn Bhd", paymentTermsDays: 30 }).returning();
 });
 afterAll(async () => {
@@ -159,7 +159,7 @@ describe("supplier invoices and payments", () => {
   let invoiceId = "";
 
   it("blocks the person who prepared a draft invoice from approving it, even when someone else submitted it", async () => {
-    const inv = await createSupplierInvoice(fm.id, { supplierId, supplierInvoiceNo: "PK-889", invoiceDate: DATE, currency: "MYR", exchangeRate: 1, lines: [{ description: "Mailer boxes", accountCode: "6100", quantity: 1000, unitPrice: 6 }] });
+    const inv = await createSupplierInvoice(fm.id, { supplierId, supplierInvoiceNo: "PK-889", invoiceDate: DATE, currency: "MYR", exchangeRate: 1, lines: [{ description: "Mailer boxes", accountCode: "6240", quantity: 1000, unitPrice: 6 }] });
     invoiceId = inv.id;
     const r = await submitForPosting("supplier_invoice", { id: inv.id }, acc);
     if (r.status !== "pending") throw new Error("expected a request");
@@ -185,7 +185,7 @@ describe("supplier invoices and payments", () => {
   });
 
   it("cancels the approval request when a draft invoice waiting for it is voided", async () => {
-    const inv = await createSupplierInvoice(acc.id, { supplierId, supplierInvoiceNo: "PK-900", invoiceDate: DATE, currency: "MYR", exchangeRate: 1, lines: [{ description: "Tissue paper", accountCode: "6100", quantity: 1, unitPrice: 8000 }] });
+    const inv = await createSupplierInvoice(acc.id, { supplierId, supplierInvoiceNo: "PK-900", invoiceDate: DATE, currency: "MYR", exchangeRate: 1, lines: [{ description: "Tissue paper", accountCode: "6240", quantity: 1, unitPrice: 8000 }] });
     const r = await submitForPosting("supplier_invoice", { id: inv.id }, acc);
     if (r.status !== "pending") throw new Error("expected a request");
     const { voidSupplierInvoice } = await import("@/lib/services/purchasing");
@@ -195,7 +195,7 @@ describe("supplier invoices and payments", () => {
   });
 
   it("refuses at approval a request that can no longer post, and posts nothing", async () => {
-    const inv = await createSupplierInvoice(acc.id, { supplierId, supplierInvoiceNo: "PK-901", invoiceDate: DATE, currency: "MYR", exchangeRate: 1, lines: [{ description: "Labels", accountCode: "6100", quantity: 1, unitPrice: 300 }] });
+    const inv = await createSupplierInvoice(acc.id, { supplierId, supplierInvoiceNo: "PK-901", invoiceDate: DATE, currency: "MYR", exchangeRate: 1, lines: [{ description: "Labels", accountCode: "6240", quantity: 1, unitPrice: 300 }] });
     const { postSupplierInvoice } = await import("@/lib/services/purchasing");
     await postSupplierInvoice(inv.id, acc.id);
     const pay = { supplierId, paymentDate: DATE, bankAccountId: bankId, amount: 300, allocations: [{ supplierInvoiceId: inv.id, amount: 300 }] };

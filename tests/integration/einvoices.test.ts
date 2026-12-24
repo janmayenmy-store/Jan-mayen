@@ -341,7 +341,7 @@ describe("self-billed e-Invoice", () => {
     expect(raw.c).toBe("035");
     expect(raw.p).toContain("encrypted");
 
-    const inv = await createSupplierInvoice(userId, { supplierId: s.id, supplierInvoiceNo: "ADS-NOV-26", invoiceDate: "2026-11-30", currency: "USD", exchangeRate: 4.5, lines: [{ description: "Advertising, November", accountCode: "6200", quantity: 1, unitPrice: 200 }] });
+    const inv = await createSupplierInvoice(userId, { supplierId: s.id, supplierInvoiceNo: "ADS-NOV-26", invoiceDate: "2026-11-30", currency: "USD", exchangeRate: 4.5, lines: [{ description: "Advertising, November", accountCode: "6615", quantity: 1, unitPrice: 200 }] });
     await expect(prepareSelfBilledInvoice(userId, inv.id)).rejects.toThrow(/posted/);
     await postSupplierInvoice(inv.id, userId);
     const doc = await prepareSelfBilledInvoice(userId, inv.id);

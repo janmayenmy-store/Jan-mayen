@@ -40,7 +40,7 @@ async function expectNil() {
 }
 
 async function invoice(supplierId: string, no: string, date: string, currency: string, rate: number, amount: number) {
-  const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: no, invoiceDate: date, currency, exchangeRate: rate, lines: [{ description: "Lace", accountCode: "6990", quantity: 1, unitPrice: amount }] });
+  const inv = await createSupplierInvoice(userId, { supplierId, supplierInvoiceNo: no, invoiceDate: date, currency, exchangeRate: rate, lines: [{ description: "Lace", accountCode: "6690", quantity: 1, unitPrice: amount }] });
   await postSupplierInvoice(inv.id, userId);
   return inv.id;
 }
@@ -105,7 +105,7 @@ describe("month-end revaluation of foreign-currency payables", () => {
     // Dated after the month end: not revalued.
     ids.c = await invoice(usdSupplierId, "INV-C", "2026-12-05", "USD", 4.4, 50);
     // Unused credit of USD 20 at 4.65 (RM 93).
-    const cn = await createSupplierCreditNote(userId, { supplierId: usdSupplierId, supplierCreditNoteNo: "CR-1", creditDate: "2026-11-15", exchangeRate: 4.65, lines: [{ description: "Rebate", accountCode: "6990", quantity: 1, unitPrice: 20 }] });
+    const cn = await createSupplierCreditNote(userId, { supplierId: usdSupplierId, supplierCreditNoteNo: "CR-1", creditDate: "2026-11-15", exchangeRate: 4.65, lines: [{ description: "Rebate", accountCode: "6690", quantity: 1, unitPrice: 20 }] });
     await postSupplierCreditNote(cn.id, userId);
     ids.cn = cn.id;
     // EUR 50 at 5.00.

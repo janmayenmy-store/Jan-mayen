@@ -6,6 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { localDate } from "@/lib/dates";
 import { likeTerm } from "@/lib/page";
+import { activeExpenseCategoryOptions } from "./expense-categories";
 
 const n = (v: unknown) => Number(v ?? 0);
 type Row = Record<string, unknown>;
@@ -281,11 +282,7 @@ export async function listExpenses(f: ExpenseFilter) {
   };
 }
 
-export async function expenseCategoryOptions() {
-  return (
-    await rows(sql`SELECT c.id, c.name, a.code, c.is_marketing FROM expense_categories c JOIN accounts a ON a.id = c.account_id WHERE c.is_active ORDER BY c.is_marketing, c.name`)
-  ).map((r) => ({ value: r.id as string, label: `${r.name} (${r.code})`, isMarketing: Boolean(r.is_marketing) }));
-}
+export const expenseCategoryOptions = activeExpenseCategoryOptions;
 
 /* ───────────── Bank ───────────── */
 
