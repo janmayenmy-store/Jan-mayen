@@ -22,6 +22,8 @@ const body = z.object({
       }),
     )
     .min(2, "A journal needs at least two lines"),
+  /** Posting a saved draft: it is removed when this posts or goes for approval. */
+  draftId: z.string().uuid().nullable().optional(),
 });
 
 /**
@@ -50,6 +52,6 @@ export const POST = route({ permission: "accounting.manage", body }, async ({ bo
       supplierId: l.supplierId ?? null,
       customerId: l.customerEmail ? byEmail.get(l.customerEmail)![0] : null,
     })),
-  }, user);
+  }, user, { draft: body.draftId ? { kind: "journal", id: body.draftId } : null });
   return submitResponse(res);
 });

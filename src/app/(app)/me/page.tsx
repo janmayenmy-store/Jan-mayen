@@ -3,7 +3,9 @@ import { Download } from "lucide-react";
 import { ActionButton } from "@/components/forms/action-button";
 import { EntityForm } from "@/components/forms/entity-form";
 import { Badge, Card, CardBody, CardHeader, DefinitionList, EmptyState, Notice, PageHeader, Table } from "@/components/ui";
+import { DraftsCard } from "@/components/drafts-card";
 import { requireUser } from "@/lib/auth/session";
+import { getDraft, listDrafts } from "@/lib/services/drafts";
 import { formatDate, localDate } from "@/lib/dates";
 import { formatMYR, formatNumber } from "@/lib/money";
 import { readParams, type SearchParams } from "@/lib/page";
@@ -44,6 +46,7 @@ export default async function MyHrPage({ searchParams }: { searchParams: SearchP
     payrollYears(emp.id),
   ]);
   const eligibleTypes = types.filter((t) => !t.gender || !emp.gender || t.gender === emp.gender);
+  const [drafts, draft] = await Promise.all([listDrafts(user, "my_claim"), params.draft ? getDraft(user, "my_claim", params.draft) : Promise.resolve(null)]);
 
   return (
     <>
@@ -128,12 +131,19 @@ export default async function MyHrPage({ searchParams }: { searchParams: SearchP
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="Submit an expense claim" description="Keep the original receipt; HR may ask for it before approving." />
+            <CardHeader
+              title={draft ? "Continue your claim draft" : "Submit an expense claim"}
+              description="Keep the original receipt; HR may ask for it before approving. Not ready yet? Save it as a draft: only you can see it, and HR gets nothing until you submit."
+            />
             <CardBody>
+              {params.draft && !draft && <p className="mb-3 text-[12.5px] text-caution">That draft was not found: it may have been submitted or deleted.</p>}
               <EntityForm
+                key={draft?.id ?? "new"}
                 url="/api/me/claims"
                 submitLabel="Submit claim"
-                initial={{ expenseDate: localDate() }}
+                initial={draft ? draft.data : { expenseDate: localDate() }}
+                draft={{ url: "/api/me/claims/drafts", id: draft?.id, redirect: "/me" }}
+                redirectTemplate={draft ? "/me" : undefined}
                 fields={[
                   { name: "expenseDate", label: "Expense date", type: "date", required: true },
                   { name: "categoryId", label: "Category", type: "select", required: true, options: cats },
@@ -145,6 +155,14 @@ export default async function MyHrPage({ searchParams }: { searchParams: SearchP
             </CardBody>
           </Card>
         </div>
+
+        <DraftsCard
+          drafts={drafts}
+          title="My claim drafts"
+          description="Only you can see these. HR gets nothing until you submit."
+          continueHref={(id) => `/me?draft=${id}`}
+          deleteUrl={(id) => `/api/me/claims/drafts/${id}`}
+        />
 
         <Card>
           <CardHeader title={`My leave ${year}`} />

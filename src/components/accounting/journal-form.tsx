@@ -22,12 +22,43 @@ const rm = (s: number) => `RM ${(s / 100).toLocaleString("en-MY", { minimumFract
  * the control-account rules: a payables line names the supplier, a receivables line the customer, and either
  * needs a written reason.
  */
-export function JournalForm({ accounts, suppliers, today, lockDate }: { accounts: Option[]; suppliers: Option[]; today: string; lockDate: string | null }) {
+export type JournalDraft = { id: string; data: Record<string, unknown> };
+
+const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+
+export function JournalForm({
+  accounts,
+  suppliers,
+  today,
+  lockDate,
+  draft,
+}: {
+  accounts: Option[];
+  suppliers: Option[];
+  today: string;
+  lockDate: string | null;
+  /** Opened from a saved draft: its values fill the form, and posting removes it. */
+  draft?: JournalDraft | null;
+}) {
   const router = useRouter();
-  const [date, setDate] = useState(today);
-  const [description, setDescription] = useState("");
-  const [controlReason, setControlReason] = useState("");
-  const [lines, setLines] = useState<Line[]>(() => [blank(), blank()]);
+  const d = draft?.data ?? {};
+  const [date, setDate] = useState(text(d.date) || today);
+  const [description, setDescription] = useState(text(d.description));
+  const [controlReason, setControlReason] = useState(text(d.controlReason));
+  const [lines, setLines] = useState<Line[]>(() => {
+    const saved = Array.isArray(d.lines) ? (d.lines as Record<string, unknown>[]) : [];
+    const ls = saved.map((l) => ({
+      ...blank(),
+      accountCode: text(l?.accountCode),
+      debit: text(l?.debit),
+      credit: text(l?.credit),
+      description: text(l?.description),
+      supplierId: text(l?.supplierId),
+      customerEmail: text(l?.customerEmail),
+    }));
+    while (ls.length < 2) ls.push(blank());
+    return ls;
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,28 +72,52 @@ export function JournalForm({ accounts, suppliers, today, lockDate }: { accounts
   const missingParty = lines.some((l) => (l.accountCode === PAYABLE && !l.supplierId) || (l.accountCode === RECEIVABLE && !l.customerEmail.trim()));
   const reasonShort = touchesControl && controlReason.trim().length < 10;
 
+  function values() {
+    const used = lines.filter((l) => l.accountCode || l.debit || l.credit);
+    return {
+      date,
+      description,
+      controlReason: touchesControl ? controlReason.trim() : null,
+      lines: used.map((l) => ({
+        accountCode: l.accountCode,
+        debit: l.debit ? Number(l.debit) : null,
+        credit: l.credit ? Number(l.credit) : null,
+        description: l.description || null,
+        supplierId: l.accountCode === PAYABLE ? l.supplierId || null : null,
+        customerEmail: l.accountCode === RECEIVABLE ? l.customerEmail.trim() || null : null,
+      })),
+    };
+  }
+
+  /** Keeps the entry as typed, unbalanced or incomplete, without posting anything. */
+  async function saveDraft() {
+    setBusy(true);
+    setErrors({});
+    setError(null);
+    try {
+      const v = values();
+      // Keep a partly filled line too: a draft holds what was typed.
+      v.lines = lines
+        .filter((l) => l.accountCode || l.debit || l.credit || l.description)
+        .map((l) => ({ accountCode: l.accountCode, debit: l.debit ? Number(l.debit) : null, credit: l.credit ? Number(l.credit) : null, description: l.description || null, supplierId: l.supplierId || null, customerEmail: l.customerEmail.trim() || null }));
+      v.controlReason = controlReason.trim() || null;
+      await api(draft ? `/api/accounting/journal/drafts/${draft.id}` : "/api/accounting/journal/drafts", { method: draft ? "PUT" : "POST", body: v });
+      router.push("/accounting/journal");
+      router.refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setErrors({});
     setError(null);
     try {
-      const used = lines.filter((l) => l.accountCode || l.debit || l.credit);
-      const res = await api<{ id?: string; redirect?: string }>("/api/accounting/journal", {
-        body: {
-          date,
-          description,
-          controlReason: touchesControl ? controlReason.trim() : null,
-          lines: used.map((l) => ({
-            accountCode: l.accountCode,
-            debit: l.debit ? Number(l.debit) : null,
-            credit: l.credit ? Number(l.credit) : null,
-            description: l.description || null,
-            supplierId: l.accountCode === PAYABLE ? l.supplierId || null : null,
-            customerEmail: l.accountCode === RECEIVABLE ? l.customerEmail.trim() || null : null,
-          })),
-        },
-      });
+      const res = await api<{ id?: string; redirect?: string }>("/api/accounting/journal", { body: { ...values(), ...(draft ? { draftId: draft.id } : {}) } });
       // Held for approval: the response points at the approval request.
       router.push(res.redirect ?? `/accounting/journal/${res.id}`);
       router.refresh();
@@ -183,9 +238,15 @@ export function JournalForm({ accounts, suppliers, today, lockDate }: { accounts
           {error}
         </p>
       )}
-      <Button type="submit" variant="primary" disabled={busy || diff !== 0 || debit === 0 || locked || missingParty || reasonShort}>
-        {busy ? "Posting…" : "Post journal"}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" variant="primary" disabled={busy || diff !== 0 || debit === 0 || locked || missingParty || reasonShort}>
+          {busy ? "Posting…" : "Post journal"}
+        </Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={saveDraft}>
+          {draft ? "Update draft" : "Save as draft"}
+        </Button>
+        <span className="text-[12px] text-mist">A draft can be unbalanced or incomplete; nothing is posted until you post it.</span>
+      </div>
     </form>
   );
 }

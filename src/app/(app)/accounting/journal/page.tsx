@@ -3,7 +3,9 @@ import { Plus } from "lucide-react";
 import { PeriodFilter, SearchBox, SelectFilter } from "@/components/forms/filters";
 import { ExportLinks } from "@/components/export-links";
 import { Badge, Card, CardBody, EmptyState, LinkButton, Notice, Pagination, Table } from "@/components/ui";
+import { DraftsCard } from "@/components/drafts-card";
 import { requireUser } from "@/lib/auth/session";
+import { listDrafts } from "@/lib/services/drafts";
 import { can } from "@/lib/auth/rbac";
 import { formatDate, formatPeriod, parsePeriod } from "@/lib/dates";
 import { formatMYR } from "@/lib/money";
@@ -26,6 +28,7 @@ export default async function JournalPage({ searchParams }: { searchParams: Sear
     listApprovals({ status: "pending" }),
   ]);
   const pending = pendingAll.filter((a) => a.documentType === "manual_journal" || a.documentType === "journal_reversal");
+  const drafts = can(user.role, "accounting.manage") ? await listDrafts(user, "journal") : [];
   const account = params.account ? accounts.find((a) => a.value === params.account) : null;
   const qs = new URLSearchParams(Object.entries({ period: params.period, from: params.from, to: params.to, source: params.source, account: params.account, q: params.q }).filter(([, v]) => v) as [string, string][]).toString();
   const debitNature = account && (account.type === "asset" || account.type === "expense");
@@ -51,6 +54,14 @@ export default async function JournalPage({ searchParams }: { searchParams: Sear
       </div>
 
       <PendingApprovals approvals={pending} title="Journals waiting for approval" />
+
+      <DraftsCard
+        drafts={drafts}
+        title="Journal drafts"
+        description="Saved but not posted: not in the ledger or any report. A draft may still be unbalanced."
+        continueHref={(id) => `/accounting/journal/new?draft=${id}`}
+        deleteUrl={(id) => `/api/accounting/journal/drafts/${id}`}
+      />
 
       {account && (
         <Notice title={`Entries touching ${account.label}`}>

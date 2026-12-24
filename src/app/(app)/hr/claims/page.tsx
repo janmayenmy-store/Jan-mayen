@@ -3,7 +3,9 @@ import { ActionButton } from "@/components/forms/action-button";
 import { EntityForm } from "@/components/forms/entity-form";
 import { SelectFilter } from "@/components/forms/filters";
 import { Badge, Card, CardBody, CardHeader, EmptyState, Table } from "@/components/ui";
+import { DraftsCard } from "@/components/drafts-card";
 import { requireUser } from "@/lib/auth/session";
+import { getDraft, listDrafts } from "@/lib/services/drafts";
 import { can } from "@/lib/auth/rbac";
 import { formatDate, localDate } from "@/lib/dates";
 import { formatMYR } from "@/lib/money";
@@ -30,6 +32,9 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
     payer ? directPayableClaims() : Promise.resolve([]),
     getSettings("hr"),
   ]);
+  const [drafts, draft] = manage
+    ? await Promise.all([listDrafts(user, "hr_claim"), params.draft ? getDraft(user, "hr_claim", params.draft) : Promise.resolve(null)])
+    : [[], null];
 
   return (
     <div className="space-y-6">
@@ -118,15 +123,30 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
           )}
         </CardBody>
       </Card>
+      <DraftsCard
+        drafts={drafts}
+        title="Your claim drafts"
+        description="Only you can see these. They are not sent for approval or paid until you submit them."
+        continueHref={(id) => `/hr/claims?draft=${id}`}
+        deleteUrl={(id) => `/api/hr/claims/drafts/${id}`}
+        employees={new Map(emps.map((e) => [e.id, e.label]))}
+      />
       <div className="grid gap-5 lg:grid-cols-2">
         {manage && (
           <Card>
-            <CardHeader title="Record a claim" description="For receipts handed in on paper. Employees with a login can submit their own in My HR." />
+            <CardHeader
+              title={draft ? "Continue claim draft" : "Record a claim"}
+              description="For receipts handed in on paper. Employees with a login can submit their own in My HR. A draft is kept for you only, and is not sent for approval until you submit it."
+            />
             <CardBody>
+              {params.draft && !draft && <p className="mb-3 text-[12.5px] text-caution">That draft was not found: it may have been submitted or deleted.</p>}
               <EntityForm
+                key={draft?.id ?? "new"}
                 url="/api/hr/claims"
                 submitLabel="Submit claim"
-                initial={{ expenseDate: localDate() }}
+                initial={draft ? draft.data : { expenseDate: localDate() }}
+                draft={{ url: "/api/hr/claims/drafts", id: draft?.id, redirect: "/hr/claims" }}
+                redirectTemplate={draft ? "/hr/claims" : undefined}
                 fields={[
                   { name: "employeeId", label: "Employee", type: "select", required: true, options: emps.map((e) => ({ value: e.id, label: e.label })), span: 2 },
                   { name: "expenseDate", label: "Expense date", type: "date", required: true },

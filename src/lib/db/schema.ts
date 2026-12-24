@@ -2528,3 +2528,29 @@ export type TaxComputationInputs = {
   unabsorbedCaBf?: number | null;
   note?: string | null;
 };
+
+/* ───────────────────────────── Drafts ───────────────────────────── */
+
+export type DraftKind = "expense" | "journal" | "hr_claim" | "my_claim";
+
+/**
+ * Unfinished entries saved from a form: an expense, a manual journal, or a staff claim. Kept apart from the documents
+ * themselves, so a draft has no number and is never in the ledger, the reports, approvals or payroll. Posting a draft
+ * runs the same checks as a new entry and deletes the draft in the same transaction.
+ */
+export const drafts = pgTable(
+  "drafts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").$type<DraftKind>().notNull(),
+    /** The form's values as typed, possibly incomplete. */
+    data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("drafts_kind_idx").on(t.kind, t.updatedAt)],
+);

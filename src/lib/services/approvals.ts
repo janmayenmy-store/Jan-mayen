@@ -15,7 +15,7 @@
 import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, schema, type Tx } from "@/lib/db";
-import type { ApprovalType, Role } from "@/lib/db/schema";
+import type { ApprovalType, DraftKind, Role } from "@/lib/db/schema";
 import { can } from "@/lib/auth/rbac";
 import { audit } from "@/lib/audit";
 import { DomainError } from "@/lib/errors";
@@ -25,6 +25,7 @@ import { nextNumber } from "@/lib/sequences";
 import { getSettings, type Settings } from "@/lib/settings";
 import { createExpenseTx, createManualJournalTx, reverseJournalTx, voidExpenseTx, type ExpenseInput, type ManualJournalInput } from "./accounting";
 import { createSupplierPaymentTx, postSupplierInvoiceTx, voidSupplierInvoiceTx, voidSupplierPaymentTx, type SupplierPaymentInput } from "./purchasing";
+import { consumeDraft } from "./drafts";
 
 export class ApprovalError extends DomainError {}
 
@@ -258,9 +259,16 @@ class DryRunDone extends Error {}
  * Posts the document, or holds it for approval when its amount reaches the threshold. A held document is run in
  * a savepoint that is rolled back first, so input that would fail now is refused now.
  */
-export async function submitForPosting<K extends ApprovalType>(type: K, payload: ApprovalPayloads[K], user: { id: string; role: Role }): Promise<SubmitResult> {
+export async function submitForPosting<K extends ApprovalType>(
+  type: K,
+  payload: ApprovalPayloads[K],
+  user: { id: string; role: Role },
+  /** Posting a saved draft: it is deleted in the same transaction, and whoever saved it counts as having prepared it. */
+  opts: { draft?: { kind: DraftKind; id: string } | null } = {},
+): Promise<SubmitResult> {
   const h = HANDLERS[type] as unknown as Handler<ApprovalPayloads[K]>;
   return db().transaction(async (tx) => {
+    const drafted = opts.draft ? await consumeDraft(tx, user, opts.draft.kind, opts.draft.id) : null;
     const s = await getSettings("approvals", tx);
     const d = await h.describe(tx, payload, user.id);
     const min = thresholdSen(type, s);
@@ -283,7 +291,7 @@ export async function submitForPosting<K extends ApprovalType>(type: K, payload:
         .limit(1);
       if (open) throw new ApprovalError(`This is already waiting for approval as ${open.requestNo}`);
     }
-    const preparedBy = d.preparedBy ?? user.id;
+    const preparedBy = d.preparedBy ?? drafted?.createdBy ?? user.id;
     const requestNo = await nextNumber(tx, "APR");
     const [req] = await tx
       .insert(schema.approvalRequests)

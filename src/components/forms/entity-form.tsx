@@ -49,6 +49,7 @@ export function EntityForm({
   columns = 2,
   extra,
   onSaved,
+  draft,
 }: {
   url: string;
   method?: "POST" | "PATCH" | "PUT";
@@ -60,9 +61,14 @@ export function EntityForm({
   columns?: 1 | 2;
   extra?: FormValues;
   onSaved?: (res: unknown) => void;
+  /**
+   * Adds "Save as draft": keeps the values as typed, without checks, at `url` (POST) or `url/{id}` (PUT), then goes to
+   * `redirect`. Posting a form opened from a draft sends its id, so the draft is removed in the same step.
+   */
+  draft?: { url: string; id?: string | null; redirect: string };
 }) {
   const router = useRouter();
-  const [values, setValues] = useState<Record<string, unknown>>(() => {
+  const start = () => {
     const v: Record<string, unknown> = {};
     for (const f of fields) {
       const iv = initial[f.name];
@@ -70,7 +76,8 @@ export function EntityForm({
         f.type === "checkbox" ? Boolean(iv) : f.type === "tags" ? (Array.isArray(iv) ? iv.join(", ") : (iv ?? "")) : f.type === "multiselect" ? (Array.isArray(iv) ? iv : []) : (iv ?? "");
     }
     return v;
-  });
+  };
+  const [values, setValues] = useState<Record<string, unknown>>(start);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<boolean | string>(false);
@@ -83,7 +90,10 @@ export function EntityForm({
     setError(null);
     setSaved(false);
     try {
-      const res = await api<{ id?: string; message?: string; pending?: boolean; redirect?: string }>(url, { method, body: { ...toPayload(fields, values), ...extra } });
+      const res = await api<{ id?: string; message?: string; pending?: boolean; redirect?: string }>(url, {
+        method,
+        body: { ...toPayload(fields, values), ...extra, ...(draft?.id ? { draftId: draft.id } : {}) },
+      });
       onSaved?.(res);
       // A posting held for approval goes to its approval request instead.
       if (res?.pending && res.redirect) router.push(res.redirect);
@@ -92,6 +102,25 @@ export function EntityForm({
       router.refresh();
     } catch (err) {
       setErrors(fieldErrors(err));
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSaveDraft() {
+    if (!draft) return;
+    setBusy(true);
+    setErrors({});
+    setError(null);
+    setSaved(false);
+    try {
+      await api(draft.id ? `${draft.url}/${draft.id}` : draft.url, { method: draft.id ? "PUT" : "POST", body: toPayload(fields, values) });
+      // The form may stay on screen (a form on a list page): clear it for the next entry.
+      if (!draft.id) setValues(start());
+      router.push(draft.redirect);
+      router.refresh();
+    } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -177,9 +206,16 @@ export function EntityForm({
         </p>
       )}
       {saved && <p className="text-[12.5px] text-positive">{typeof saved === "string" ? saved : "Saved."}</p>}
-      <Button type="submit" variant="primary" disabled={busy}>
-        {busy ? "Saving…" : submitLabel}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" variant="primary" disabled={busy}>
+          {busy ? "Saving…" : submitLabel}
+        </Button>
+        {draft && (
+          <Button type="button" variant="secondary" disabled={busy} onClick={onSaveDraft}>
+            {draft.id ? "Update draft" : "Save as draft"}
+          </Button>
+        )}
+      </div>
     </form>
   );
 }

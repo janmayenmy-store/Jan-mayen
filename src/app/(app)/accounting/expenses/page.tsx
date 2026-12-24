@@ -7,7 +7,9 @@ import { listApprovals } from "@/lib/services/approvals";
 import { PeriodFilter, SearchBox, SelectFilter } from "@/components/forms/filters";
 import { ExportLinks } from "@/components/export-links";
 import { Badge, Card, CardBody, CardHeader, EmptyState, LinkButton, Pagination, Table } from "@/components/ui";
+import { DraftsCard } from "@/components/drafts-card";
 import { requireUser } from "@/lib/auth/session";
+import { listDrafts } from "@/lib/services/drafts";
 import { can } from "@/lib/auth/rbac";
 import { formatDate, formatPeriod, parsePeriod } from "@/lib/dates";
 import { formatMYR } from "@/lib/money";
@@ -31,6 +33,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
   const pending = pendingAll.filter((a) => a.documentType === "expense" || a.documentType === "expense_void");
   const voidWaiting = new Set(pending.filter((a) => a.documentType === "expense_void").map((a) => a.documentId));
   const manage = can(user.role, "accounting.manage");
+  const drafts = manage ? await listDrafts(user, "expense") : [];
   const qs = new URLSearchParams(Object.entries({ period: params.period, from: params.from, to: params.to, category: params.category, status: params.status, q: params.q }).filter(([, v]) => v) as [string, string][]).toString();
   const marketing = byCategory.filter((c) => c.isMarketing).reduce((a, c) => a + c.amount, 0);
   const total = byCategory.reduce((a, c) => a + c.amount, 0);
@@ -56,6 +59,13 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
       </div>
 
       <PendingApprovals approvals={pending} />
+
+      <DraftsCard
+        drafts={drafts}
+        title="Expense drafts"
+        continueHref={(id) => `/accounting/expenses/new?draft=${id}`}
+        deleteUrl={(id) => `/api/accounting/expenses/drafts/${id}`}
+      />
 
       <div className="grid gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">

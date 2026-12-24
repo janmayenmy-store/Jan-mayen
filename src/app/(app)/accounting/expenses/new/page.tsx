@@ -7,11 +7,15 @@ import { db } from "@/lib/db";
 import { localDate } from "@/lib/dates";
 import { bankAccountOptions, expenseCategoryOptions } from "@/lib/services/accounting-queries";
 import { supplierOptions } from "@/lib/services/purchasing-queries";
+import { getDraft } from "@/lib/services/drafts";
+import { readParams, type SearchParams } from "@/lib/page";
 
 export const metadata = { title: "Record expense" };
 
-export default async function NewExpensePage() {
-  await requireUser("accounting.manage");
+export default async function NewExpensePage({ searchParams }: { searchParams: SearchParams }) {
+  const user = await requireUser("accounting.manage");
+  const params = await readParams(searchParams);
+  const draft = params.draft ? await getDraft(user, "expense", params.draft) : null;
   const [categories, banks, suppliers, campaigns] = await Promise.all([
     expenseCategoryOptions(),
     bankAccountOptions(),
@@ -28,14 +32,16 @@ export default async function NewExpensePage() {
       <Notice title="What to record here">
         Running costs paid outside purchasing and payroll: ads, subscriptions, rent, courier bills, packaging, professional fees. Link marketing spend to its campaign so ROAS and CPA use it. Stock bought from suppliers goes through Purchasing.
       </Notice>
+      {params.draft && !draft && <Notice tone="caution" title="Draft not found">It may have been posted or deleted. Check the expenses list before entering it again.</Notice>}
       <Card>
-        <CardHeader title="Record an expense" description="Posts immediately: Dr the category's account, Cr the bank, cash or accrued expenses (unpaid, no supplier). An unpaid bill from a supplier is recorded as a supplier invoice, so it appears in payables and is settled under Purchasing → Payments." />
+        <CardHeader title={draft ? "Continue expense draft" : "Record an expense"} description="Posts immediately: Dr the category's account, Cr the bank, cash or accrued expenses (unpaid, no supplier). An unpaid bill from a supplier is recorded as a supplier invoice, so it appears in payables and is settled under Purchasing → Payments." />
         <CardBody>
           <EntityForm
             url="/api/accounting/expenses"
             redirectTemplate="/accounting/expenses"
             submitLabel="Record and post"
-            initial={{ expenseDate: localDate(), paymentMethod: "bank", bankAccountId: banks.length === 1 ? banks[0].value : "" }}
+            initial={draft ? draft.data : { expenseDate: localDate(), paymentMethod: "bank", bankAccountId: banks.length === 1 ? banks[0].value : "" }}
+            draft={{ url: "/api/accounting/expenses/drafts", id: draft?.id, redirect: "/accounting/expenses" }}
             fields={[
               { name: "expenseDate", label: "Date", type: "date", required: true },
               { name: "categoryId", label: "Category", type: "select", required: true, options: categories.map((c) => ({ value: c.value, label: `${c.label}${c.isMarketing ? " · marketing" : ""}` })) },

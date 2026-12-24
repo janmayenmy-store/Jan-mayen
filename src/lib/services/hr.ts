@@ -19,6 +19,7 @@ import { getSettings } from "@/lib/settings";
 import { notify } from "@/lib/notifications";
 import { fixedAssetCodes, postEntry, reverseEntry } from "./ledger";
 import { countLeaveDays, leaveEntitlement } from "./payroll/statutory";
+import { consumeDraft } from "./drafts";
 
 export class HrError extends DomainError {}
 
@@ -574,10 +575,12 @@ export const CLAIM_SCHEMA = z.object({
   receiptRef: optText(120),
 });
 
-export async function createClaim(userId: string, raw: unknown, opts: { selfService?: boolean } = {}) {
+export async function createClaim(userId: string, raw: unknown, opts: { selfService?: boolean; draftId?: string | null } = {}) {
   const input = CLAIM_SCHEMA.parse(raw);
   if (input.expenseDate > localDate()) throw new HrError("The expense date cannot be in the future");
   return db().transaction(async (tx) => {
+    // Submitting a saved draft removes it in the same transaction, so it cannot be submitted twice.
+    if (opts.draftId) await consumeDraft(tx, { id: userId }, opts.selfService ? "my_claim" : "hr_claim", opts.draftId);
     const [emp] = await tx.select().from(schema.employees).where(eq(schema.employees.id, input.employeeId)).limit(1);
     if (!emp) throw new HrError("Employee not found");
     const [cat] = await tx

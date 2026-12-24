@@ -16,9 +16,12 @@ const body = z.object({
   supplierId: optUuid,
   campaignId: optUuid,
   reference: z.string().trim().max(120).nullable().optional(),
+  /** Posting a saved draft: it is removed when this posts or goes for approval. */
+  draftId: zUuid.nullable().optional(),
 });
 
 /** Records an expense and posts it (Dr expense account / Cr bank, cash, payables or accruals), or holds it for approval at or above the threshold. */
 export const POST = route({ permission: "accounting.manage", body }, async ({ body, user }) => {
-  return submitResponse(await submitForPosting("expense", { ...body, taxAmount: body.taxAmount ?? 0 }, user));
+  const { draftId, ...expense } = body;
+  return submitResponse(await submitForPosting("expense", { ...expense, taxAmount: expense.taxAmount ?? 0 }, user, { draft: draftId ? { kind: "expense", id: draftId } : null }));
 });
