@@ -17,6 +17,7 @@ import { accountBalances } from "@/lib/services/ledger";
 import { addDays, periodBounds, type Period } from "@/lib/dates";
 import { getSettings } from "@/lib/settings";
 import { ACC } from "@/lib/db/seed-data";
+import { POSTED_CLAIM_ROWS } from "@/lib/services/claim-postings";
 
 const RETAINED_EARNINGS = ACC.retainedEarnings;
 /** Journal source of the entry that allocates a closed year's profit to the partners' current accounts. */
@@ -340,12 +341,20 @@ export async function ledgerCoverage(p: Period) {
   return { unpostedOrders: Number((r.rows[0] as { unposted: number }).unposted) };
 }
 
-/** Operating expenses and marketing spend by expense category for a period (posted expenses, total including non-recoverable tax, as posted to the ledger). */
+/**
+ * Spend by expense category for a period: posted expenses (total including non-recoverable tax) and staff claims in
+ * the ledger, each dated as posted.
+ */
 export async function expensesByCategory(p: Period) {
   const r = await db().execute(sql`
+    WITH e AS (
+      SELECT category_id, total, expense_date FROM expenses WHERE status = 'posted'
+      UNION ALL
+      SELECT category_id, total, expense_date FROM (${POSTED_CLAIM_ROWS}) claims
+    )
     SELECT c.name AS category, c.is_marketing, a.code AS account, COUNT(*)::int AS count, SUM(e.total) AS amount
-    FROM expenses e JOIN expense_categories c ON c.id = e.category_id JOIN accounts a ON a.id = c.account_id
-    WHERE e.status = 'posted' AND e.expense_date BETWEEN ${p.start} AND ${p.end}
+    FROM e JOIN expense_categories c ON c.id = e.category_id JOIN accounts a ON a.id = c.account_id
+    WHERE e.expense_date BETWEEN ${p.start} AND ${p.end}
     GROUP BY c.name, c.is_marketing, a.code
     ORDER BY SUM(e.total) DESC
   `);

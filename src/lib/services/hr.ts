@@ -5,7 +5,7 @@
  * Nothing here invents data: entitlements come from leave-type settings, holidays are entered by the
  * company, and balances are entitlement + recorded adjustments − approved leave.
  */
-import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema, type DbOrTx } from "@/lib/db";
 import { CONTROL_ACCOUNTS } from "@/lib/db/seed-data";
@@ -646,18 +646,23 @@ export async function payClaimDirect(userId: string, id: string, input: { date: 
     if (c.claim.payrollRunId) throw new HrError("This claim is included in a payroll run");
     const bank = await bankLedgerCode(tx, input.bankAccountId);
     const amt = toSen(c.claim.amount);
+    // Each payment has its own source event, so paying again after a reversed payment posts a new entry.
+    const [{ earlier }] = (
+      await tx.execute(sql`SELECT COUNT(*)::int AS earlier FROM journal_entries WHERE source_type = 'expense_claim' AND source_id = ${id} AND source_event LIKE 'payment%'`)
+    ).rows as { earlier: number }[];
     const je = await postEntry(tx, {
       date: input.date,
       description: `${c.claim.claimNo} reimbursement to ${c.emp}: ${c.claim.description}`,
       sourceType: "expense_claim",
       sourceId: id,
-      sourceEvent: "payment",
+      sourceEvent: earlier ? `payment-${earlier + 1}` : "payment",
       lines: [
         { account: c.code, debit: amt },
         { account: bank, credit: amt },
       ],
       userId,
     });
+    if (!je || je.created === false) throw new HrError("The payment could not be posted to the ledger");
     await tx.update(schema.expenseClaims).set({ status: "paid", paidVia: "direct", paidAt: new Date() }).where(eq(schema.expenseClaims.id, id));
     await audit({ userId, action: "hr.claim.pay", entityType: "expense_claim", entityId: id, summary: `${c.claim.claimNo} paid RM ${c.claim.amount} (${je?.entryNo ?? "no entry"})` }, tx);
   });
@@ -671,7 +676,15 @@ export async function reverseClaimPayment(userId: string, id: string, reason: st
     const [je] = await tx
       .select({ id: schema.journalEntries.id })
       .from(schema.journalEntries)
-      .where(and(eq(schema.journalEntries.sourceType, "expense_claim"), eq(schema.journalEntries.sourceId, id), eq(schema.journalEntries.sourceEvent, "payment")))
+      .where(
+        and(
+          eq(schema.journalEntries.sourceType, "expense_claim"),
+          eq(schema.journalEntries.sourceId, id),
+          sql`${schema.journalEntries.sourceEvent} LIKE 'payment%'`,
+          sql`NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = ${schema.journalEntries.id})`,
+        ),
+      )
+      .orderBy(desc(schema.journalEntries.createdAt))
       .limit(1);
     if (je) await reverseEntry(tx, je.id, localDate(), userId, reason);
     await tx.update(schema.expenseClaims).set({ status: "approved", paidVia: null, paidAt: null }).where(eq(schema.expenseClaims.id, id));

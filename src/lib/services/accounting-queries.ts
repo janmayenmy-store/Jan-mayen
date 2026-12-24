@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { localDate } from "@/lib/dates";
 import { likeTerm } from "@/lib/page";
 import { activeExpenseCategoryOptions } from "./expense-categories";
+import { PAID_BY, POSTED_CLAIM_ROWS } from "./claim-postings";
 
 const n = (v: unknown) => Number(v ?? 0);
 type Row = Record<string, unknown>;
@@ -231,28 +232,36 @@ export async function accountOptions(filter?: { types?: string[]; subtypes?: str
 
 export type ExpenseFilter = { from?: string; to?: string; category?: string; status?: string; q?: string; page?: number; pageSize?: number };
 
+/** Expenses recorded under Accounting, and staff claims that are in the ledger (see claim-postings.ts). */
 export async function listExpenses(f: ExpenseFilter) {
   const pageSize = f.pageSize ?? 50;
   const page = Math.max(1, f.page ?? 1);
   const conds: SQL[] = [sql`TRUE`];
-  if (f.from) conds.push(sql`e.expense_date >= ${f.from}`);
-  if (f.to) conds.push(sql`e.expense_date <= ${f.to}`);
-  if (f.category) conds.push(sql`e.category_id = ${f.category}`);
-  if (f.status === "posted" || f.status === "void") conds.push(sql`e.status = ${f.status}`);
+  if (f.from) conds.push(sql`en.expense_date >= ${f.from}`);
+  if (f.to) conds.push(sql`en.expense_date <= ${f.to}`);
+  if (f.category) conds.push(sql`en.category_id = ${f.category}`);
+  if (f.status === "posted" || f.status === "void") conds.push(sql`en.status = ${f.status}`);
   if (f.q?.trim()) {
     const t = likeTerm(f.q.trim());
-    conds.push(sql`(e.expense_no ILIKE ${t} OR e.description ILIKE ${t} OR e.payee ILIKE ${t} OR e.reference ILIKE ${t})`);
+    conds.push(sql`(en.expense_no ILIKE ${t} OR en.description ILIKE ${t} OR en.payee ILIKE ${t} OR en.reference ILIKE ${t})`);
   }
   const data = await rows(sql`
-    SELECT e.*, c.name AS category, a.code AS account_code, c.is_marketing, b.name AS bank, s.name AS supplier, u.name AS user_name,
-           (SELECT je.id FROM journal_entries je WHERE je.source_type = 'expense' AND je.source_id = e.id::text AND je.source_event = 'main' LIMIT 1) AS journal_id,
+    WITH en AS (
+      SELECT e.id, 'expense'::text AS kind, e.expense_no, e.expense_date, e.category_id, COALESCE(e.payee, s.name) AS payee, e.description,
+             e.amount, e.tax_amount, e.total, e.payment_method, b.name AS bank, e.reference, e.status,
+             (SELECT je.id FROM journal_entries je WHERE je.source_type = 'expense' AND je.source_id = e.id::text AND je.source_event = 'main' LIMIT 1) AS journal_id,
+             u.name AS user_name
+      FROM expenses e
+      LEFT JOIN bank_accounts b ON b.id = e.bank_account_id LEFT JOIN suppliers s ON s.id = e.supplier_id LEFT JOIN users u ON u.id = e.created_by
+      UNION ALL
+      ${POSTED_CLAIM_ROWS}
+    )
+    SELECT en.*, c.name AS category, a.code AS account_code, c.is_marketing,
            COUNT(*) OVER() AS total_count,
-           SUM(e.total) FILTER (WHERE e.status = 'posted') OVER() AS sum_total
-    FROM expenses e
-    JOIN expense_categories c ON c.id = e.category_id JOIN accounts a ON a.id = c.account_id
-    LEFT JOIN bank_accounts b ON b.id = e.bank_account_id LEFT JOIN suppliers s ON s.id = e.supplier_id LEFT JOIN users u ON u.id = e.created_by
+           SUM(en.total) FILTER (WHERE en.status = 'posted') OVER() AS sum_total
+    FROM en JOIN expense_categories c ON c.id = en.category_id JOIN accounts a ON a.id = c.account_id
     WHERE ${sql.join(conds, sql` AND `)}
-    ORDER BY e.expense_date DESC, e.expense_no DESC
+    ORDER BY en.expense_date DESC, en.expense_no DESC
     LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
   `);
   return {
@@ -262,17 +271,19 @@ export async function listExpenses(f: ExpenseFilter) {
     sumTotal: data.length ? n(data[0].sum_total) : 0,
     rows: data.map((r) => ({
       id: r.id as string,
+      kind: r.kind as "expense" | "claim",
       expenseNo: r.expense_no as string,
       date: r.expense_date as string,
       category: r.category as string,
       accountCode: r.account_code as string,
       isMarketing: Boolean(r.is_marketing),
-      payee: (r.payee as string | null) ?? (r.supplier as string | null) ?? null,
+      payee: (r.payee as string | null) ?? null,
       description: r.description as string,
       amount: n(r.amount),
       tax: n(r.tax_amount),
       total: n(r.total),
       paymentMethod: r.payment_method as string,
+      paidBy: PAID_BY[r.payment_method as string] ?? (r.payment_method as string),
       bank: (r.bank as string | null) ?? null,
       reference: (r.reference as string | null) ?? null,
       status: r.status as string,

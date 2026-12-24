@@ -12,6 +12,8 @@ import {
   createLeaveRequest,
   decideClaim,
   decideLeave,
+  payClaimDirect,
+  reverseClaimPayment,
   leaveBalances,
   readEmployeePii,
   updateEmployee,
@@ -30,6 +32,8 @@ import {
   voidRun,
 } from "@/lib/services/payroll/payroll";
 import { cp8dData, eaStatement, payslipPdf, runSchedule } from "@/lib/services/payroll/documents";
+import { listExpenses } from "@/lib/services/accounting-queries";
+import { expensesByCategory } from "@/lib/services/analytics/finance";
 import { resetDatabase } from "../helpers/db";
 
 const bal = async (code: string) => ((await accountBalances(db(), { to: "2099-12-31", codes: [code] }))[0]?.netSen ?? 0) / 100;
@@ -251,8 +255,15 @@ describe("Payroll", () => {
   it("voids an approved October run and reverses its journal", async () => {
     await recalculateRun(adminId, octRunId);
     await approveRun(approverId, octRunId);
+    // The approved run posts the claim, so Accounting → Expenses lists it, dated the last day of the run's month.
+    const listed = (await listExpenses({ from: "2026-10-01", to: "2026-10-31" })).rows.filter((r) => r.kind === "claim");
+    expect(listed).toMatchObject([{ date: "2026-10-31", accountCode: "6240", total: 45.5, paymentMethod: "claim_payroll", paidBy: "Staff claim, through payroll" }]);
+    expect(listed[0].journalId).toBeTruthy();
+    const byCat = await expensesByCategory({ start: "2026-10-01", end: "2026-10-31" });
+    expect(byCat.find((c) => c.account === "6240")).toMatchObject({ count: 1, amount: 45.5 });
     const before = await bal("6010");
     await voidRun(approverId, octRunId, "Wrong bonus amount");
+    expect((await listExpenses({ from: "2026-10-01", to: "2026-10-31" })).rows.filter((r) => r.kind === "claim")).toEqual([]);
     const after = await bal("6010");
     expect(after).toBeLessThan(before);
     const [claim] = await db().select().from(schema.expenseClaims);
@@ -260,5 +271,25 @@ describe("Payroll", () => {
     // A new October run can be prepared after the void.
     const again = await createRun(adminId, { year: 2026, month: 10, payDate: "2026-10-28" });
     expect(again.id).not.toBe(octRunId);
+  });
+
+  it("lists a claim paid directly on Accounting → Expenses, dated as paid, until the payment is reversed", async () => {
+    const [cat] = await db().select().from(schema.expenseCategories).where(eq(schema.expenseCategories.name, "Stationery and printing"));
+    const c = await createClaim(staffUserId, { employeeId: empA, expenseDate: "2026-11-03", categoryId: cat.id, description: "Printer paper", amount: 15, receiptRef: "R-77" }, { selfService: true });
+    await decideClaim(approverId, c.id, "approved");
+    expect((await listExpenses({ q: c.claimNo })).rows).toEqual([]); // approved but not yet in the ledger
+    await payClaimDirect(approverId, c.id, { date: "2026-11-05", bankAccountId: bankId });
+    const [row] = (await listExpenses({ q: c.claimNo })).rows;
+    expect(row).toMatchObject({ kind: "claim", expenseNo: c.claimNo, date: "2026-11-05", accountCode: "6210", total: 15, paidBy: "Staff claim, paid directly", reference: "R-77", status: "posted" });
+    expect(row.bank).toBeTruthy();
+    expect((await listExpenses({ category: cat.id, from: "2026-11-01", to: "2026-11-30" })).sumTotal).toBe(15);
+    await reverseClaimPayment(approverId, c.id, "Paid to the wrong account");
+    expect((await listExpenses({ q: c.claimNo })).rows).toEqual([]);
+    await payClaimDirect(approverId, c.id, { date: "2026-11-06", bankAccountId: bankId });
+    expect((await listExpenses({ q: c.claimNo })).rows.map((r) => r.date)).toEqual(["2026-11-06"]);
+    // Paid, reversed and paid again: the expense is in the ledger once.
+    expect(await bal("6210")).toBeCloseTo(15, 2);
+    await reverseClaimPayment(approverId, c.id, "Second test reversal");
+    expect(await bal("6210")).toBeCloseTo(0, 2);
   });
 });

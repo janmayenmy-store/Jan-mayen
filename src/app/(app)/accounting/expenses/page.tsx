@@ -17,8 +17,6 @@ import { expensesByCategory } from "@/lib/services/analytics/finance";
 
 export const metadata = { title: "Expenses" };
 
-const METHOD: Record<string, string> = { bank: "Bank transfer", card: "Card", cash: "Cash", unpaid: "Not yet paid" };
-
 export default async function ExpensesPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser("accounting.view");
   const params = await readParams(searchParams);
@@ -65,7 +63,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
             {data.rows.length === 0 ? (
               <EmptyState
                 title="No expenses"
-                description="Record running costs here: advertising, subscriptions, rent, courier bills, packaging. Supplier stock invoices, payroll and gateway fees post from their own screens."
+                description="Record running costs here: advertising, subscriptions, rent, courier bills, packaging. Staff claims appear here once paid or included in an approved payroll run. Supplier stock invoices, salaries and gateway fees post from their own screens."
               />
             ) : (
               <Table>
@@ -82,15 +80,16 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
                   {data.rows.map((e) => (
                     <tr key={e.id} className={e.status === "void" ? "opacity-60" : undefined}>
                       <td className="min-w-[220px]">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           {e.journalId ? (
-                            <Link href={`/accounting/journal/${e.journalId}`} className="num font-semibold hover:underline">
+                            <Link href={`/accounting/journal/${e.journalId}`} className="num whitespace-nowrap font-semibold hover:underline">
                               {e.expenseNo}
                             </Link>
                           ) : (
-                            <span className="num font-semibold">{e.expenseNo}</span>
+                            <span className="num whitespace-nowrap font-semibold">{e.expenseNo}</span>
                           )}
                           {e.status === "void" && <Badge tone="neutral">Void</Badge>}
+                          {e.kind === "claim" && <Badge tone="info">Staff claim</Badge>}
                         </div>
                         <div className="text-[12.5px] text-graphite">{e.description}</div>
                         <div className="text-[11.5px] text-mist">
@@ -107,16 +106,21 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Sea
                         </div>
                       </td>
                       <td className="whitespace-nowrap">
-                        {METHOD[e.paymentMethod] ?? e.paymentMethod}
-                        {e.bank && <div className="text-[11.5px] text-mist">{e.bank}</div>}
+                        {e.paidBy}
+                        {e.bank && <div className="text-[11.5px] text-mist">{e.kind === "claim" && e.paymentMethod === "claim_payroll" ? `Payroll ${e.bank}` : e.bank}</div>}
                       </td>
                       <td className="r num">
                         {formatMYR(e.total)}
                         {e.tax > 0 && <div className="text-[11.5px] text-mist">incl. {formatMYR(e.tax)} tax</div>}
                       </td>
                       <td className="r">
-                        {manage && e.status === "posted" && voidWaiting.has(e.id) && <span className="text-[11.5px] text-caution">Void waiting for approval</span>}
-                        {manage && e.status === "posted" && !voidWaiting.has(e.id) && (
+                        {e.kind === "claim" && (
+                          <Link href="/hr/claims" className="text-[12px] font-semibold text-graphite hover:text-ink hover:underline">
+                            In HR claims
+                          </Link>
+                        )}
+                        {e.kind === "expense" && manage && e.status === "posted" && voidWaiting.has(e.id) && <span className="text-[11.5px] text-caution">Void waiting for approval</span>}
+                        {e.kind === "expense" && manage && e.status === "posted" && !voidWaiting.has(e.id) && (
                           <ActionButton url={`/api/accounting/expenses/${e.id}/void`} prompt={`Void ${e.expenseNo}? Its posting will be reversed. Give a reason:`} size="sm" variant="ghost">
                             Void
                           </ActionButton>

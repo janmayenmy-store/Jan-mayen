@@ -29,7 +29,7 @@ export const GET = route({ permission: "accounting.view", query }, async ({ quer
         { key: "amount", label: "Amount ex tax (RM)", format: "money" },
         { key: "tax", label: "Tax (RM)", format: "money" },
         { key: "total", label: "Total posted (RM)", format: "money" },
-        { key: "paymentMethod", label: "Paid by", width: 10 },
+        { key: "paidBy", label: "Paid by", width: 22 },
         { key: "bank", label: "Bank / card", width: 16 },
         { key: "reference", label: "Reference", width: 16 },
         { key: "status", label: "Status", width: 8 },
