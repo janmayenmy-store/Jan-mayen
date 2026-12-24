@@ -76,8 +76,10 @@ The ERP starts **empty**. It never shows sample or made-up figures. Under **Sett
 | Buffer | A Buffer API key | Follower counts and link clicks that Buffer's API does not provide are imported by CSV under Social Media Analytics. |
 | AI assistant | An Anthropic API key | Optional. |
 | Email | SMTP host, user and password | Optional: for emailing scheduled reports. |
+| LHDN MyInvois | A client ID and secret from registering the ERP in the MyInvois portal, one set for the sandbox and one for production | For submitting e-Invoices. Start in the sandbox. See `docs/operations/einvoicing.md`. |
 
-Courier costs are entered manually. LHDN e-Invoicing requires your own MyInvois onboarding.
+Courier costs are entered manually. Withholding tax is paid to LHDN in e-WHT and recorded in the ERP
+(`docs/operations/withholding-tax.md`).
 
 ## Tests
 
@@ -98,3 +100,6 @@ optional HTTPS proxy. Start with `docs/operations/deployment.md`.
 - `docs/operations/deployment.md`: running the ERP on a server with Docker.
 - `docs/operations/backup-restore.md`: backups, restore drills and recovering after a failure.
 - `docs/operations/database-roles.md`: database logins and how posted ledger entries are protected.
+- `docs/operations/year-end-close.md`: closing a financial year, the draft tax computation and the year-end pack.
+- `docs/operations/einvoicing.md`: LHDN e-Invoices: MyInvois onboarding, submitting, validation and cancelling.
+- `docs/operations/withholding-tax.md`: withholding tax on payments to non-residents and paying it to LHDN.

@@ -53,7 +53,7 @@ function Party({ title, p, masked }: { title: string; p: EinvoiceParty; masked: 
             ...(p.msicCode ? [{ label: "MSIC", value: `${p.msicCode} ${codeName("msic", p.msicCode) ?? ""}` }] : []),
             { label: "Address", value: masked ? hide([a.line0, a.city].join(" ")) : [a.line0, a.line1, a.line2, [a.postcode, a.city].filter(Boolean).join(" "), a.state && `${a.state} ${codeName("states", a.state) ?? ""}`, a.country].filter(Boolean).join(", ") || <span className="text-caution">Missing</span> },
             { label: "Phone", value: hide(p.phone) },
-            { label: "Email", value: hide(p.email) || "—" },
+            { label: "Email", value: p.email ? hide(p.email) : "Not given (optional)" },
           ]}
         />
       </CardBody>
