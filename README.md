@@ -101,5 +101,6 @@ optional HTTPS proxy. Start with `docs/operations/deployment.md`.
 - `docs/operations/backup-restore.md`: backups, restore drills and recovering after a failure.
 - `docs/operations/database-roles.md`: database logins and how posted ledger entries are protected.
 - `docs/operations/year-end-close.md`: closing a financial year, the draft tax computation and the year-end pack.
+- `docs/operations/sst.md`: SST registration, taxable periods and preparing the SST-02 return.
 - `docs/operations/einvoicing.md`: LHDN e-Invoices: MyInvois onboarding, submitting, validation and cancelling.
 - `docs/operations/withholding-tax.md`: withholding tax on payments to non-residents and paying it to LHDN.

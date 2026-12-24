@@ -81,7 +81,7 @@ on or before that day was posted or voided since.
 | Stock valuation | Inventory → Valuation | Units from the movement history, each at the unit cost in force at that date, against 1200 Inventory. Units with no cost recorded at the date are listed as not valued, never estimated. |
 | Payables ageing | Accounting → Payables | Supplier invoices still owed, less payments and credit notes applied by the date, by days past due; each supplier against its 2000 balance. |
 | Purchase report | Purchasing → Purchase report | Posted supplier invoices and credit notes by supplier, and goods received by product, for the year. |
-| SST summary | Accounting → SST & e-Invoice → Export SST | Tax charged by Shopify on orders in the period, less tax refunded in it. |
+| SST summary | Accounting → SST → Export SST | Tax charged by Shopify on orders in the period, less tax refunded in it. |
 
 All of them export to PDF, Excel and CSV, and are listed in Reports → Library for the chosen period.
 

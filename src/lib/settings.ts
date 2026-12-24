@@ -24,6 +24,10 @@ export const SETTINGS_SCHEMAS = {
     /** Post Shopify orders, refunds and payments to the management ledger automatically. */
     autoPostShopify: z.boolean().default(true),
     sstRegistered: z.boolean().default(false),
+    /** The SST-02 return is filed separately for sales tax and for service tax. */
+    sstRegisteredFor: z.enum(["sales_tax", "service_tax", "both"]).default("sales_tax"),
+    /** Date the registration took effect; the first taxable period starts on it. */
+    sstRegisteredFrom: z.string().default(""),
   }),
   /**
    * Postings that need a second person's approval before they reach the ledger. A type with approval on is held

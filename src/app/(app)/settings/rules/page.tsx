@@ -16,6 +16,17 @@ const GROUPS: { key: SettingsKey; title: string; description: string; fields: Fi
       { name: "financialYearStartMonth", label: "Financial year starts in month (1–12)", type: "number", min: 1, max: 12 },
       { name: "autoPostShopify", label: "Post Shopify orders and refunds to the ledger automatically", type: "checkbox" },
       { name: "sstRegistered", label: "SST-registered (tax collected is payable to RMCD)", type: "checkbox" },
+      {
+        name: "sstRegisteredFor",
+        label: "Registered for",
+        type: "select",
+        options: [
+          { value: "sales_tax", label: "Sales tax" },
+          { value: "service_tax", label: "Service tax" },
+          { value: "both", label: "Sales tax and service tax (two returns)" },
+        ],
+      },
+      { name: "sstRegisteredFrom", label: "SST registration effective from", type: "date", hint: "Starts the first taxable period. Later periods are two months, ending in the same odd or even month as the financial year." },
     ],
   },
   {

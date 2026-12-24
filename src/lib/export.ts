@@ -302,14 +302,15 @@ function drawDoc(pdf: Pdf, doc: ReportDoc) {
     const pdfRows = sheet.pdfRows ?? 60;
     for (const r of sheet.rows.slice(0, pdfRows)) {
       const texts = cols.map((c) => formatValue(r[c.key], c.format));
-      const h = Math.max(...texts.map((t, i) => pdf.font("Helvetica").fontSize(8).heightOfString(t, { width: widths[i] - 4 }))) + 3;
+      // Measure in the face the row is drawn in: bold text is wider and can wrap onto more lines.
+      const face = r.kind === "total" || r.kind === "heading" ? "Helvetica-Bold" : "Helvetica";
+      const h = Math.max(...texts.map((t, i) => pdf.font(face).fontSize(8).heightOfString(t, { width: widths[i] - 4 }))) + 3;
       if (pdf.y + h > bottom()) {
         pdf.addPage();
         drawHeader();
       }
       const y = pdf.y;
       let x = left;
-      const face = r.kind === "total" || r.kind === "heading" ? "Helvetica-Bold" : "Helvetica";
       texts.forEach((t, i) => {
         pdf.fillColor(INK).font(face).fontSize(8).text(t, x, y, { width: widths[i] - 4, align: cols[i].format && cols[i].format !== "text" ? "right" : "left" });
         x += widths[i];
