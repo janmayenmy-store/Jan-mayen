@@ -98,6 +98,7 @@ optional HTTPS proxy. Start with `docs/operations/deployment.md`.
 
 - `docs/hr-payroll.md`: HR and payroll, including the status of the Malaysian statutory rates.
 - `docs/operations/deployment.md`: running the ERP on a server with Docker.
+- `docs/operations/security.md`: sign-in controls, roles, stored credentials, proxy settings and known limits.
 - `docs/operations/backup-restore.md`: backups, restore drills and recovering after a failure.
 - `docs/operations/database-roles.md`: database logins and how posted ledger entries are protected.
 - `docs/operations/year-end-close.md`: closing a financial year, the draft tax computation and the year-end pack.

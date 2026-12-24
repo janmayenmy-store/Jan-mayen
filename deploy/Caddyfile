@@ -2,5 +2,9 @@
 # APP_DOMAIN automatically; the domain's DNS must point at this server and ports 80/443 must be open.
 {$APP_DOMAIN} {
 	encode zstd gzip
+	# The largest import (a social CSV) is capped at 5 MB by the app; refuse bigger bodies before they reach it.
+	request_body {
+		max_size 10MB
+	}
 	reverse_proxy app:3000
 }

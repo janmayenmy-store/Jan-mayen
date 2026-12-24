@@ -50,7 +50,9 @@ docker compose --env-file .env.production run --rm \
 ```
 
 Leave out `--profile https` if the server already has a reverse proxy (nginx, Traefik, a load balancer). Point
-that proxy at `http://127.0.0.1:3000` and make sure it passes `Host` and `X-Forwarded-For`.
+that proxy at `http://127.0.0.1:3000` and make sure it passes `Host` and appends to `X-Forwarded-For`. With more
+than one proxy in front (a load balancer, then nginx), set `TRUSTED_PROXY_HOPS` to the number of proxies, and limit
+request bodies to about 10 MB there (`docs/operations/security.md`).
 
 Open `APP_URL`, sign in, change the password when asked, then set up two-factor sign-in with an authenticator app
 (required by default for the Super Administrator, Directors, Finance Managers and Accountants; change the list under
