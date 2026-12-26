@@ -33,7 +33,7 @@ const GROUPS: { key: SettingsKey; title: string; description: string; fields: Fi
     key: "approvals",
     title: "Approvals",
     description:
-      "Postings at or above a threshold wait for a second person before they reach the ledger. The person who raised or prepared a document can never approve it. Finance Managers approve up to their limit; Directors and the Super Administrator have no limit. A threshold of 0 holds every posting of that type. With only one person able to approve, switch a type off rather than leave postings waiting.",
+      "Postings at or above a threshold wait for a second person before they reach the ledger. Supplier and expense payments go through payment vouchers: prepared with their documents, approved by someone else, paid at the bank, then marked paid, which is when they post. The person who raised or prepared a document can never approve it. Finance Managers approve up to their limit; Directors and the Super Administrator have no limit. A threshold of 0 holds every posting of that type. With only one person able to approve, switch a type off rather than leave postings waiting.",
     fields: [
       { name: "journalsRequireApproval", label: "Manual journals need approval", type: "checkbox" },
       { name: "journalThreshold", label: "Journals from (RM, total debits)", type: "money", min: 0 },
@@ -41,8 +41,12 @@ const GROUPS: { key: SettingsKey; title: string; description: string; fields: Fi
       { name: "expenseThreshold", label: "Expenses from (RM, incl. tax)", type: "money", min: 0 },
       { name: "supplierInvoicesRequireApproval", label: "Supplier invoices need approval to post", type: "checkbox" },
       { name: "supplierInvoiceThreshold", label: "Supplier invoices from (RM)", type: "money", min: 0 },
-      { name: "paymentsRequireApproval", label: "Supplier payments need approval", type: "checkbox" },
-      { name: "paymentThreshold", label: "Supplier payments from (RM)", type: "money", min: 0 },
+      { name: "paymentsRequireApproval", label: "Payment vouchers need a second person's approval", type: "checkbox" },
+      { name: "paymentThreshold", label: "Payment vouchers from (RM)", type: "money", min: 0 },
+      { name: "pettyCashLimit", label: "Petty-cash limit (RM): paid expenses from this amount need a payment voucher", type: "money", min: 0 },
+      { name: "voucherDocumentRequired", label: "A supporting document is required before a voucher is submitted", type: "checkbox" },
+      { name: "voucherApproverTwoFactor", label: "Approvers must have two-factor sign-in on to approve payment vouchers", type: "checkbox" },
+      { name: "voucherPayerRoles", label: "Roles, besides approvers, who may mark approved vouchers paid (never their own)", type: "multiselect", span: 2, options: ROLES.map((r) => ({ value: r.id, label: r.label })) },
       { name: "voidsRequireApproval", label: "Voids and reversals follow the same rules", type: "checkbox" },
       { name: "financeManagerLimit", label: "Finance Manager approval limit (RM)", type: "money", min: 0 },
     ],

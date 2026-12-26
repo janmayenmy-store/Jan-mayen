@@ -23,6 +23,7 @@ import { postEntry, reverseEntry } from "../ledger";
 import { bankLedgerCode, unpaidLeaveDaysInMonth } from "../hr";
 import { RULES_SCHEMA, ageOn, computeItem, daysInMonth, employedDaysInMonth, type EmployeeStatutoryProfile, type PayLine, type StatutoryRules } from "./statutory";
 import { PREPARING_ACTIONS, preparedBy } from "../segregation";
+import { recordDirectVoucher } from "../voucher-records";
 
 export class PayrollError extends DomainError {}
 
@@ -664,6 +665,22 @@ export async function recordSalaryPayment(userId: string, runId: string, raw: un
       userId,
     });
     await tx.update(schema.payrollRuns).set({ status: "paid", paidAt: new Date(), paidBankAccountId: input.bankAccountId, updatedAt: new Date() }).where(eq(schema.payrollRuns.id, runId));
+    if (je) {
+      await recordDirectVoucher(tx, {
+        kind: "salary",
+        payee: `Staff salaries (${run.employeeCount} employee${run.employeeCount === 1 ? "" : "s"})`,
+        description: `Net salaries — ${run.runNo} ${periodLabel(run.periodYear, run.periodMonth)}`,
+        amountSen: net,
+        bankAccountId: input.bankAccountId,
+        paidDate: input.date,
+        journalEntryId: je.id,
+        sourceType: "payroll_salary",
+        sourceId: je.id,
+        userId,
+        approvedBy: run.approvedBy,
+        approvedAt: run.approvedAt,
+      });
+    }
     await tx.update(schema.expenseClaims).set({ status: "paid", paidVia: "payroll", paidAt: new Date() }).where(and(eq(schema.expenseClaims.payrollRunId, runId), eq(schema.expenseClaims.status, "approved")));
     await audit({ userId, action: "payroll.run.pay", entityType: "payroll_run", entityId: runId, summary: `${run.runNo} salaries RM ${run.totalNet} paid on ${input.date}${je ? ` (${je.entryNo})` : ""}` }, tx);
   });
@@ -729,6 +746,23 @@ export async function recordRemittance(userId: string, runId: string, raw: unkno
       ],
       userId,
     });
+    if (je) {
+      await recordDirectVoucher(tx, {
+        kind: "statutory",
+        payee: AGENCIES[input.agency].label,
+        description: `${AGENCIES[input.agency].label} — ${run.runNo} ${periodLabel(run.periodYear, run.periodMonth)}`,
+        amountSen: amount,
+        bankAccountId: input.bankAccountId,
+        paidDate: input.date,
+        bankReference: input.reference ?? null,
+        journalEntryId: je.id,
+        sourceType: "payroll_remittance",
+        sourceId: je.id,
+        userId,
+        approvedBy: run.approvedBy,
+        approvedAt: run.approvedAt,
+      });
+    }
     const remittances = { ...run.remittances, [input.agency]: { date: input.date, entryId: je?.id ?? "", reference: input.reference ?? null, amount: fromSen(amount) } };
     await tx.update(schema.payrollRuns).set({ remittances, updatedAt: new Date() }).where(eq(schema.payrollRuns.id, runId));
     await audit({ userId, action: "payroll.run.remit", entityType: "payroll_run", entityId: runId, summary: `${run.runNo} ${AGENCIES[input.agency].label} RM ${fromSen(amount)} paid on ${input.date}` }, tx);

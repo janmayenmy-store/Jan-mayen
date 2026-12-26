@@ -27,7 +27,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
         <SelectFilter basePath="/purchasing/payments" params={params} name="supplier" label="Supplier" options={suppliers.map((s) => ({ value: s.value, label: s.label }))} />
         {can(user.role, "accounting.manage") && (
           <LinkButton href="/purchasing/payments/new" variant="primary">
-            <Plus size={15} aria-hidden /> Record payment
+            <Plus size={15} aria-hidden /> New payment voucher
           </LinkButton>
         )}
       </div>
@@ -61,6 +61,11 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Sea
                     <tr key={p.id} className={isVoid ? "opacity-60" : undefined}>
                       <td>
                         <span className={isVoid ? "num font-semibold line-through" : "num font-semibold"}>{p.payment_no}</span>
+                        {p.voucher_id && (
+                          <Link href={`/accounting/vouchers/${p.voucher_id}`} className="ml-2 text-[11.5px] font-semibold text-graphite hover:underline">
+                            {p.voucher_no}
+                          </Link>
+                        )}
                         {isVoid && (
                           <Badge tone="neutral" className="ml-2">
                             Void

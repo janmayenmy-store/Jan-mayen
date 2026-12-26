@@ -23,6 +23,7 @@ export const DUE_TYPES = {
   salaries: "Salaries",
   statutory: "Statutory",
   claim: "Staff claim",
+  expense: "Expense (voucher)",
   withholding: "Withholding tax",
   sst: "SST",
 } as const;
@@ -95,21 +96,53 @@ export async function paymentsDue(opts: PaymentsDueOptions) {
   const unpaid = (r: Omit<DueRow, "status" | "timing" | "paidOn" | "paidReference">): DueRow => ({ ...r, status: "unpaid", timing: timingOf(r.dueDate, today), paidOn: null, paidReference: null });
   const paid = (r: Omit<DueRow, "status" | "timing" | "dueDate">): DueRow => ({ ...r, status: "paid", timing: null, dueDate: null });
 
+  /* Payment vouchers not yet paid: an invoice on one links to it; an expense or an advance is a row of its own. */
+  const openVouchers = (
+    await db().execute(sql`
+      SELECT v.id, v.voucher_no, v.kind, v.status, v.payee, v.description, v.amount, to_char(v.planned_date, 'YYYY-MM-DD') AS planned,
+        COALESCE((SELECT jsonb_agg(a) FROM jsonb_array_elements(v.payload->'allocations') a WHERE (a->>'amount')::numeric > 0), '[]'::jsonb) AS allocations
+      FROM payment_vouchers v
+      WHERE v.status IN ('draft', 'submitted', 'approved', 'rejected') AND v.kind IN ('supplier', 'expense')
+      ORDER BY v.created_at`)
+  ).rows as { id: string; voucher_no: string; kind: "supplier" | "expense"; status: string; payee: string; description: string; amount: string; planned: string | null; allocations: { supplierInvoiceId: string; amount: number }[] }[];
+  const VSTATUS: Record<string, string> = { draft: "draft", submitted: "waiting for approval", approved: "approved, ready to pay", rejected: "rejected" };
+  const voucherFor = new Map<string, (typeof openVouchers)[number]>();
+  for (const v of openVouchers) for (const a of v.allocations) if (!voucherFor.has(a.supplierInvoiceId) || v.status === "approved") voucherFor.set(a.supplierInvoiceId, v);
+  for (const v of openVouchers) {
+    const rest = r2(Number(v.amount) - v.allocations.reduce((a, x) => a + Number(x.amount), 0));
+    if (rest <= 0) continue;
+    rows.push(
+      unpaid({
+        key: `pv:${v.id}`,
+        type: v.kind === "expense" ? "expense" : "supplier",
+        payee: v.payee,
+        reference: v.voucher_no,
+        description: `${v.kind === "expense" ? v.description : "Advance to supplier"} (voucher ${VSTATUS[v.status]})`,
+        amount: rest,
+        dueDate: v.planned,
+        href: `/accounting/vouchers/${v.id}`,
+        action: v.status === "approved" ? "Mark paid" : "Open voucher",
+      }),
+    );
+  }
+  if (openVouchers.length) notes.push("Payment vouchers not yet paid are listed against their invoices, or on their own for expenses and advances. Supplier invoices and the ledger change only when a voucher is marked paid.");
+
   /* Suppliers: open invoices, and payments or credit notes not yet set against an invoice (negative). */
   const ageing = await payablesAgeing(today);
   for (const it of ageing.items) {
     if (it.kind === "invoice") {
+      const pv = voucherFor.get(it.id);
       rows.push(
         unpaid({
           key: `inv:${it.id}`,
           type: "supplier",
           payee: it.supplier,
           reference: it.ref,
-          description: it.supplierRef ? `Invoice ${it.supplierRef}` : "Supplier invoice",
+          description: `${it.supplierRef ? `Invoice ${it.supplierRef}` : "Supplier invoice"}${pv ? ` · ${pv.voucher_no} ${VSTATUS[pv.status]}` : ""}`,
           amount: it.amount,
           dueDate: it.dueDate,
-          href: `/purchasing/payments/new?supplier=${it.supplierId}&invoice=${it.id}`,
-          action: "Record payment",
+          href: pv ? `/accounting/vouchers/${pv.id}` : `/accounting/vouchers/new?kind=supplier&supplier=${it.supplierId}&invoice=${it.id}`,
+          action: pv ? (pv.status === "approved" ? "Mark paid" : "Open voucher") : "Prepare voucher",
         }),
       );
     } else {
@@ -135,6 +168,15 @@ export async function paymentsDue(opts: PaymentsDueOptions) {
       WHERE p.status = 'posted' AND p.payment_date BETWEEN ${opts.paidFrom} AND ${opts.paidTo}
       ORDER BY p.payment_date DESC, p.payment_no DESC`)
   ).rows as { id: string; payment_no: string; d: string; amount_myr: string; reference: string | null; supplier: string }[];
+  const expensePaid = (
+    await db().execute(sql`
+      SELECT v.id, v.voucher_no, v.payee, v.description, v.amount, to_char(v.paid_date, 'YYYY-MM-DD') AS d, v.bank_reference
+      FROM payment_vouchers v
+      WHERE v.kind = 'expense' AND v.status = 'paid' AND NOT v.recorded_directly AND v.paid_date BETWEEN ${opts.paidFrom} AND ${opts.paidTo}`)
+  ).rows as { id: string; voucher_no: string; payee: string; description: string; amount: string; d: string; bank_reference: string | null }[];
+  for (const v of expensePaid) {
+    rows.push(paid({ key: `pv:${v.id}`, type: "expense", payee: v.payee, reference: v.voucher_no, description: v.description, amount: r2(Number(v.amount)), paidOn: v.d, paidReference: v.bank_reference, href: `/accounting/vouchers/${v.id}`, action: "View" }));
+  }
   for (const p of supplierPaid) {
     rows.push(paid({ key: `pay:${p.id}`, type: "supplier", payee: p.supplier, reference: p.payment_no, description: "Supplier payment", amount: r2(Number(p.amount_myr)), paidOn: p.d, paidReference: p.reference, href: `/purchasing/payments/${p.id}`, action: "View" }));
   }

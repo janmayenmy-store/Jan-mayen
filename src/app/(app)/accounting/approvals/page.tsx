@@ -7,6 +7,7 @@ import { formatMYR, toSen } from "@/lib/money";
 import { readParams, type SearchParams } from "@/lib/page";
 import { getSettings } from "@/lib/settings";
 import { approvalLimitSen, listApprovals } from "@/lib/services/approvals";
+import { vouchersAwaiting } from "@/lib/services/vouchers";
 
 export const metadata = { title: "Approvals" };
 
@@ -24,16 +25,17 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
     { id: "all", label: "History", href: "/accounting/approvals?view=all" },
   ];
   const view = views.some((v) => v.id === params.view) ? String(params.view) : views[0].id;
-  const [rows, settings] = await Promise.all([
+  const [rows, settings, vouchers] = await Promise.all([
     listApprovals(view === "waiting" ? { waitingFor: user.id } : view === "mine" ? { requestedBy: user.id } : view === "pending" ? { status: "pending" } : {}),
     getSettings("approvals"),
+    approver ? vouchersAwaiting(user.id) : Promise.resolve([]),
   ]);
   const limit = approvalLimitSen(user.role, settings);
 
   return (
     <div className="space-y-5">
       <Notice title="Postings that need a second person">
-        Manual journals and supplier payments{settings.journalThreshold > 0 || settings.paymentThreshold > 0 ? " above their thresholds" : ""}, expenses from {formatMYR(settings.expenseThreshold)} and supplier invoices from {formatMYR(settings.supplierInvoiceThreshold)} wait here until someone other than the person who raised or prepared them approves.
+        Manual journals{settings.journalThreshold > 0 ? " above their threshold" : ""}, expenses from {formatMYR(settings.expenseThreshold)} and supplier invoices from {formatMYR(settings.supplierInvoiceThreshold)} wait here until someone other than the person who raised or prepared them approves.
         Nothing reaches the ledger before then.{" "}
         {approver ? (Number.isFinite(limit) ? `You can approve up to ${formatMYR(limit / 100)}.` : "You can approve any amount.") : "Finance Managers, Directors and the Super Administrator approve."}{" "}
         {can(user.role, "settings.view") && (
@@ -42,6 +44,14 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
           </Link>
         )}
       </Notice>
+      {vouchers.length > 0 && (
+        <Notice tone="caution" title={`${vouchers.length} payment voucher(s) waiting for approval`}>
+          Supplier and expense payments are approved on their payment voucher, with the supporting documents.{" "}
+          <Link href="/accounting/vouchers?status=submitted" className="font-semibold underline">
+            Open the payment vouchers
+          </Link>
+        </Notice>
+      )}
       <Tabs tabs={views} active={view} />
       <Card>
         <CardBody className="p-0">

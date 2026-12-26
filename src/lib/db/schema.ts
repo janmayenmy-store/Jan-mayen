@@ -10,6 +10,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  customType,
   bigserial,
   boolean,
   check,
@@ -2553,4 +2554,92 @@ export const drafts = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [index("drafts_kind_idx").on(t.kind, t.updatedAt)],
+);
+
+/* ───────────── Payment vouchers ───────────── */
+
+/** Raw bytes (bytea), for attachments kept in the database so the nightly backup includes them. */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+export type VoucherKind = "supplier" | "expense" | "salary" | "statutory" | "claim" | "withholding";
+export type VoucherStatus = "draft" | "submitted" | "approved" | "rejected" | "cancelled" | "paid" | "void";
+
+/**
+ * Every payment out of the business. Supplier and expense payments are prepared, approved by someone else, paid at
+ * the bank and only then marked paid, which is when they post. Salaries, statutory payments, claims and withholding
+ * tax are approved where they arise (payroll run, claim, invoice) and get a voucher when the payment is recorded.
+ */
+export const paymentVouchers = pgTable(
+  "payment_vouchers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    voucherNo: text("voucher_no").notNull().unique(),
+    kind: text("kind").$type<VoucherKind>().notNull(),
+    status: text("status").$type<VoucherStatus>().notNull().default("draft"),
+    payee: text("payee").notNull(),
+    supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+    description: text("description").notNull(),
+    amount: money("amount").notNull(),
+    paymentMethod: text("payment_method").$type<"bank" | "cash" | "card">().notNull().default("bank"),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id),
+    plannedDate: date("planned_date"),
+    paidDate: date("paid_date"),
+    bankReference: text("bank_reference"),
+    /** The payee's bank details, copied when the voucher is submitted so later edits to the supplier do not change it. */
+    payeeBankName: text("payee_bank_name"),
+    payeeAccountName: text("payee_account_name"),
+    payeeAccountNo: text("payee_account_no"),
+    /** The entry that took the money out of the bank; reversing it voids the voucher. */
+    journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id, { onDelete: "set null" }),
+    /** What is posted when it is paid: the supplier payment or expense input, without its date and reference. */
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
+    /** The posted document: supplier_payment, expense, payroll_salary, payroll_remittance, claim_payment, withholding_remittance. */
+    sourceType: text("source_type"),
+    sourceId: text("source_id"),
+    /** Recorded when the payment was made rather than approved beforehand (petty cash, payroll, claims, or before vouchers existed). */
+    recordedDirectly: boolean("recorded_directly").notNull().default(false),
+    preparedBy: uuid("prepared_by").references(() => users.id, { onDelete: "set null" }),
+    submittedAt: ts("submitted_at"),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: ts("approved_at"),
+    approvalNote: text("approval_note"),
+    rejectedBy: uuid("rejected_by").references(() => users.id, { onDelete: "set null" }),
+    rejectedAt: ts("rejected_at"),
+    rejectionReason: text("rejection_reason"),
+    paidBy: uuid("paid_by").references(() => users.id, { onDelete: "set null" }),
+    paidAt: ts("paid_at"),
+    cancelledBy: uuid("cancelled_by").references(() => users.id, { onDelete: "set null" }),
+    cancelledAt: ts("cancelled_at"),
+    cancelReason: text("cancel_reason"),
+    voidedAt: ts("voided_at"),
+    voidReason: text("void_reason"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("payment_vouchers_status_idx").on(t.status),
+    index("payment_vouchers_supplier_idx").on(t.supplierId),
+    index("payment_vouchers_entry_idx").on(t.journalEntryId),
+    uniqueIndex("payment_vouchers_source_uq").on(t.sourceType, t.sourceId),
+    check("payment_vouchers_amount_ck", sql`${t.amount} > 0`),
+  ],
+);
+
+export const voucherAttachments = pgTable(
+  "voucher_attachments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    voucherId: uuid("voucher_id")
+      .notNull()
+      .references(() => paymentVouchers.id, { onDelete: "cascade" }),
+    /** support: invoice, quotation or receipt behind the payment; proof: the bank's confirmation once paid. */
+    purpose: text("purpose").$type<"support" | "proof">().notNull(),
+    filename: text("filename").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    data: bytea("data").notNull(),
+    uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("voucher_attachments_voucher_idx").on(t.voucherId)],
 );

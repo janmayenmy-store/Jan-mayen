@@ -30,6 +30,7 @@ import { pushPending } from "./inventory-ops";
 import { postEntry, reverseEntry } from "./ledger";
 import { PREPARING_ACTIONS, preparedBy } from "./segregation";
 import { postInvoiceWithholdingTx, voidInvoiceWithholdingTx } from "./withholding-tax";
+import { recordDirectVoucher } from "./voucher-records";
 
 export class PurchasingError extends DomainError {}
 
@@ -653,7 +654,7 @@ export async function createSupplierPayment(userId: string, input: SupplierPayme
   return db().transaction((tx) => createSupplierPaymentTx(tx, userId, input));
 }
 
-export async function createSupplierPaymentTx(tx: Tx, userId: string, input: SupplierPaymentInput) {
+export async function createSupplierPaymentTx(tx: Tx, userId: string, input: SupplierPaymentInput, opts: { voucher?: boolean } = {}) {
   const amountSen = toSen(input.amount);
   if (amountSen <= 0) throw new PurchasingError("Enter the amount paid");
   const allocSen = input.allocations.reduce((a, x) => a + toSen(x.amount), 0);
@@ -672,7 +673,7 @@ export async function createSupplierPaymentTx(tx: Tx, userId: string, input: Sup
       .insert(schema.supplierPayments)
       .values({ paymentNo, supplierId: input.supplierId, paymentDate: input.paymentDate, bankAccountId: input.bankAccountId, amountMyr: fromSen(amountSen), reference: input.reference, note: input.note, createdBy: userId })
       .returning();
-    await postEntry(tx, {
+    const je = await postEntry(tx, {
       date: input.paymentDate,
       description: `Supplier payment ${paymentNo}${input.reference ? ` (${input.reference})` : ""}`,
       sourceType: "supplier_payment",
@@ -684,6 +685,28 @@ export async function createSupplierPaymentTx(tx: Tx, userId: string, input: Sup
       userId,
     });
     await applyAllocations(tx, pay, plans, input.paymentDate, userId);
+    if (opts.voucher !== false) {
+      const [sup] = await tx
+        .select({ name: schema.suppliers.name, bankName: schema.suppliers.bankName, accountName: schema.suppliers.bankAccountName, accountNo: schema.suppliers.bankAccountNo })
+        .from(schema.suppliers)
+        .where(eq(schema.suppliers.id, input.supplierId))
+        .limit(1);
+      await recordDirectVoucher(tx, {
+        kind: "supplier",
+        payee: sup?.name ?? "Supplier",
+        supplierId: input.supplierId,
+        description: `Supplier payment ${paymentNo}${plans.length ? `: ${plans.map((p) => p.label).join(", ")}` : ""}`,
+        amountSen,
+        bankAccountId: input.bankAccountId,
+        paidDate: input.paymentDate,
+        bankReference: input.reference ?? null,
+        journalEntryId: je?.id ?? null,
+        sourceType: "supplier_payment",
+        sourceId: pay.id,
+        userId,
+        payeeBank: sup ? { bankName: sup.bankName, accountName: sup.accountName, accountNo: sup.accountNo } : null,
+      });
+    }
     await audit({ userId, action: "purchasing.payment.create", entityType: "supplier_payment", entityId: pay.id, summary: `${paymentNo} RM ${fromSen(amountSen)} from ${bank.name}` }, tx);
     return pay;
   }

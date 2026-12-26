@@ -368,6 +368,8 @@ export async function listPayments(f: { supplierId?: string } = {}) {
   return (
     await db().execute(sql`
       SELECT p.id, p.payment_no, p.payment_date, p.amount_myr, p.reference, p.note, p.status, p.void_reason, s.id AS supplier_id, s.name AS supplier, b.name AS bank,
+             (SELECT v.id FROM payment_vouchers v WHERE v.source_type = 'supplier_payment' AND v.source_id = p.id::text LIMIT 1) AS voucher_id,
+             (SELECT v.voucher_no FROM payment_vouchers v WHERE v.source_type = 'supplier_payment' AND v.source_id = p.id::text LIMIT 1) AS voucher_no,
              COALESCE((SELECT SUM(a.amount_myr) FROM supplier_payment_allocations a WHERE a.payment_id = p.id), 0) AS allocated,
              (SELECT string_agg(i.supplier_invoice_no, ', ' ORDER BY i.supplier_invoice_no) FROM supplier_payment_allocations a JOIN supplier_invoices i ON i.id = a.supplier_invoice_id WHERE a.payment_id = p.id) AS invoices
       FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id JOIN bank_accounts b ON b.id = p.bank_account_id
@@ -376,6 +378,8 @@ export async function listPayments(f: { supplierId?: string } = {}) {
   ).rows as {
     id: string;
     payment_no: string;
+    voucher_id: string | null;
+    voucher_no: string | null;
     payment_date: string;
     amount_myr: string;
     reference: string | null;

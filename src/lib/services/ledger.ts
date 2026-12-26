@@ -248,6 +248,11 @@ export async function reverseEntry(tx: Tx, entryId: string, date: string, userId
     .from(schema.journalLines)
     .innerJoin(schema.accounts, eq(schema.accounts.id, schema.journalLines.accountId))
     .where(eq(schema.journalLines.journalEntryId, entryId));
+  // A payment voucher whose payment entry is reversed is void: the money is treated as not paid.
+  await tx
+    .update(schema.paymentVouchers)
+    .set({ status: "void", voidedAt: new Date(), voidReason: reason, updatedAt: new Date() })
+    .where(and(eq(schema.paymentVouchers.journalEntryId, entryId), eq(schema.paymentVouchers.status, "paid")));
   return postEntry(tx, {
     date,
     description: `Reversal of ${entry.entryNo}: ${reason}`,

@@ -21,6 +21,7 @@ const GROUPS: TabGroup[] = [
     label: "Payables & receivables",
     tabs: [
       { href: "/accounting/payments-due", label: "Payments due" },
+      { href: "/accounting/vouchers", label: "Payment vouchers" },
       { href: "/accounting/payables", label: "Payables" },
       { href: "/accounting/receivables", label: "Receivables" },
     ],

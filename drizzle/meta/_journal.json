@@ -162,6 +162,13 @@
       "when": 1798300000000,
       "tag": "0022_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798400000000,
+      "tag": "0023_payment_vouchers",
+      "breakpoints": true
     }
   ]
 }

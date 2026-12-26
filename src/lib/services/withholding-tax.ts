@@ -27,6 +27,7 @@ import { fromSen, toSen, type Sen } from "@/lib/money";
 import { nextNumber } from "@/lib/sequences";
 import type { ReportDoc } from "@/lib/export";
 import { postEntry, reverseEntry } from "./ledger";
+import { recordDirectVoucher } from "./voucher-records";
 
 export class WithholdingError extends DomainError {}
 
@@ -363,7 +364,7 @@ export async function recordRemittance(userId: string, raw: unknown) {
       .values({ remittanceNo, form: forms[0], paymentDate: input.paymentDate, bankAccountId: bank.id, amountMyr: fromSen(amountSen), reference: input.reference || null, note: input.note || null, createdBy: userId })
       .returning();
     await tx.update(schema.supplierInvoiceWithholdings).set({ remittanceId: rem.id }).where(inArray(schema.supplierInvoiceWithholdings.id, ids));
-    await postEntry(tx, {
+    const je = await postEntry(tx, {
       date: input.paymentDate,
       description: `Withholding tax paid to LHDN, ${forms[0]} (${remittanceNo})${input.reference ? `, ref ${input.reference}` : ""}`,
       sourceType: "withholding_remittance",
@@ -372,6 +373,19 @@ export async function recordRemittance(userId: string, raw: unknown) {
         { account: ACC.withholdingPayable, debit: amountSen, description: `${lines.length} item(s) on ${forms[0]}` },
         { account: bank.code, credit: amountSen },
       ],
+      userId,
+    });
+    await recordDirectVoucher(tx, {
+      kind: "withholding",
+      payee: "LHDN (withholding tax)",
+      description: `Withholding tax ${forms[0]} (${remittanceNo})`,
+      amountSen,
+      bankAccountId: bank.id,
+      paidDate: input.paymentDate,
+      bankReference: input.reference || null,
+      journalEntryId: je?.id ?? null,
+      sourceType: "withholding_remittance",
+      sourceId: rem.id,
       userId,
     });
     const late = lines.filter((l) => l.dueOn && input.paymentDate > l.dueOn);

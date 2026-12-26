@@ -47,6 +47,14 @@ export const SETTINGS_SCHEMAS = {
     /** Voids and reversals of posted documents follow the rule of the document they undo. */
     voidsRequireApproval: z.boolean().default(true),
     financeManagerLimit: z.number().min(0).default(20000),
+    /** Expenses paid in cash, by card or bank below this may be recorded as already paid; from it they need a payment voucher. */
+    pettyCashLimit: z.number().min(0).default(200),
+    /** A supplier or expense payment voucher needs at least one supporting document before it can be submitted. */
+    voucherDocumentRequired: z.boolean().default(true),
+    /** Roles, besides approvers, whose users may mark an approved voucher as paid (never one they prepared). */
+    voucherPayerRoles: z.array(z.string()).default([]),
+    /** Approving a payment voucher replaces a signature, so the approver must have two-factor sign-in turned on. */
+    voucherApproverTwoFactor: z.boolean().default(true),
   }),
   /**
    * Sign-in security. Roles listed here must turn on two-factor sign-in (an authenticator app code after the

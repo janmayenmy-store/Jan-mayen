@@ -20,6 +20,7 @@ import { notify } from "@/lib/notifications";
 import { fixedAssetCodes, postEntry, reverseEntry } from "./ledger";
 import { countLeaveDays, leaveEntitlement } from "./payroll/statutory";
 import { consumeDraft } from "./drafts";
+import { recordDirectVoucher } from "./voucher-records";
 
 export class HrError extends DomainError {}
 
@@ -649,7 +650,7 @@ export async function cancelClaim(userId: string, id: string, opts: { ownEmploye
 export async function payClaimDirect(userId: string, id: string, input: { date: string; bankAccountId: string }) {
   return db().transaction(async (tx) => {
     const [c] = await tx
-      .select({ claim: schema.expenseClaims, code: schema.accounts.code, emp: schema.employees.employeeNo })
+      .select({ claim: schema.expenseClaims, code: schema.accounts.code, emp: schema.employees.employeeNo, empName: schema.employees.fullName })
       .from(schema.expenseClaims)
       .innerJoin(schema.expenseCategories, eq(schema.expenseCategories.id, schema.expenseClaims.categoryId))
       .innerJoin(schema.accounts, eq(schema.accounts.id, schema.expenseCategories.accountId))
@@ -680,6 +681,20 @@ export async function payClaimDirect(userId: string, id: string, input: { date: 
     });
     if (!je || je.created === false) throw new HrError("The payment could not be posted to the ledger");
     await tx.update(schema.expenseClaims).set({ status: "paid", paidVia: "direct", paidAt: new Date() }).where(eq(schema.expenseClaims.id, id));
+    await recordDirectVoucher(tx, {
+      kind: "claim",
+      payee: `${c.empName} (${c.emp})`,
+      description: `${c.claim.claimNo} reimbursement: ${c.claim.description}`,
+      amountSen: amt,
+      bankAccountId: input.bankAccountId,
+      paidDate: input.date,
+      journalEntryId: je.id,
+      sourceType: "claim_payment",
+      sourceId: je.id,
+      userId,
+      approvedBy: c.claim.decidedBy,
+      approvedAt: c.claim.decidedAt,
+    });
     await audit({ userId, action: "hr.claim.pay", entityType: "expense_claim", entityId: id, summary: `${c.claim.claimNo} paid RM ${c.claim.amount} (${je?.entryNo ?? "no entry"})` }, tx);
   });
 }

@@ -19,6 +19,7 @@ import { getSettings } from "@/lib/settings";
 import { audit } from "@/lib/audit";
 import { FIXED_ASSET_ACCOUNT_MESSAGE, fixedAssetCodes, postEntry, reverseEntry } from "./ledger";
 import { createSupplierInvoiceTx, postSupplierInvoiceTx, PurchasingError, voidSupplierInvoiceTx } from "./purchasing";
+import { recordDirectVoucher } from "./voucher-records";
 
 export class AccountingError extends DomainError {}
 
@@ -43,7 +44,7 @@ export async function createExpense(userId: string, input: ExpenseInput) {
   return db().transaction((tx) => createExpenseTx(tx, userId, input));
 }
 
-export async function createExpenseTx(tx: Tx, userId: string, input: ExpenseInput) {
+export async function createExpenseTx(tx: Tx, userId: string, input: ExpenseInput, opts: { voucher?: boolean } = {}) {
   const amountSen = toSen(input.amount);
   const taxSen = toSen(input.taxAmount ?? 0);
   if (amountSen <= 0) throw new AccountingError("Enter the expense amount");
@@ -126,7 +127,7 @@ export async function createExpenseTx(tx: Tx, userId: string, input: ExpenseInpu
       .returning();
     // Purchase tax (SST) paid is not recoverable, so it is part of the expense.
     if (creditAccount) {
-      await postEntry(tx, {
+      const je = await postEntry(tx, {
         date: input.expenseDate,
         description: `${expenseNo} ${cat.name}: ${input.description}`,
         sourceType: "expense",
@@ -137,6 +138,25 @@ export async function createExpenseTx(tx: Tx, userId: string, input: ExpenseInpu
         ],
         userId,
       });
+      // Paid now (petty cash, card or a small transfer): it gets a voucher number recorded as paid. A voucher that was
+      // approved first passes voucher: false and links the expense itself.
+      if (input.paymentMethod !== "unpaid" && opts.voucher !== false) {
+        await recordDirectVoucher(tx, {
+          kind: "expense",
+          payee: input.payee?.trim() || cat.name,
+          supplierId: input.supplierId || null,
+          description: `${expenseNo} ${cat.name}: ${input.description}`,
+          amountSen: totalSen,
+          paymentMethod: input.paymentMethod,
+          bankAccountId: input.paymentMethod === "cash" ? null : input.bankAccountId || null,
+          paidDate: input.expenseDate,
+          bankReference: input.reference ?? null,
+          journalEntryId: je?.id ?? null,
+          sourceType: "expense",
+          sourceId: exp.id,
+          userId,
+        });
+      }
     }
     await audit({ userId, action: "accounting.expense.create", entityType: "expense", entityId: exp.id, summary: `${expenseNo} RM ${fromSen(totalSen)} ${cat.name}` }, tx);
     return exp;

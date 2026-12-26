@@ -28,6 +28,8 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["pg", "pg-boss", "pdfkit", "exceljs", "nodemailer"],
   images: { unoptimized: true },
+  // Payment voucher attachments are up to 10 MB; the proxy buffers request bodies and would cut larger ones short.
+  experimental: { proxyClientMaxBodySize: "12mb" },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
